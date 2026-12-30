@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.6
+
+- Click the bell to open or close notification history on the right. The transition follows the animation speed and reduced motion settings.
+- The panel header contains only Clear all. Each notification has its own dismiss button. Right-clicking the bell has no effect.
+- Clearing history leaves available updates accessible in Settings.
+
 ## 1.0.5
 
 - Click the bell to see the full history on the right. Remove one entry or clear the list.

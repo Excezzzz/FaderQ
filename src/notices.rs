@@ -428,61 +428,14 @@ impl Center {
         self.history.clear();
         self.active.clear();
         self.unread = false;
-        // Keep the open list visible on the same click outside its bounds.
-        self.just_opened = self.open;
     }
     pub fn handle_bell(&mut self, response: &Response) {
         if response.clicked() {
             self.toggle();
         }
-        let pal = theme::palette(&response.ctx);
-        let frame = Frame::new()
-            .fill(pal.bg)
-            .stroke(Stroke::new(1_f32, pal.line))
-            .inner_margin(5)
-            .corner_radius(7);
-        Popup::context_menu(response)
-            .frame(frame)
-            .width(174.)
-            .show(|ui| {
-                ui.set_width(174.);
-                ui.spacing_mut().item_spacing.y = 2.;
-                let item = |ui: &mut Ui, label: &str| {
-                    ui.add_sized(
-                        [174., 29.],
-                        Button::new(RichText::new(label).size(13.).color(pal.fg))
-                            .frame_when_inactive(false),
-                    )
-                    .clicked()
-                };
-                if item(ui, t("Show all", "Показать все")) {
-                    if !self.open {
-                        self.toggle();
-                    }
-                    self.just_opened = true;
-                    ui.close();
-                }
-                if self.release.is_some()
-                    && self.work.is_none()
-                    && item(ui, t("Update FaderQ", "Обновить FaderQ"))
-                {
-                    self.install_prompt();
-                    ui.close();
-                }
-                if ui
-                    .add_enabled_ui(!self.history.is_empty(), |ui| {
-                        item(ui, t("Clear all", "Очистить все"))
-                    })
-                    .inner
-                {
-                    self.clear_history();
-                    ui.close();
-                }
-            });
-        response.clone().on_hover_text(t(
-            "Notifications · Right-click for options",
-            "Уведомления · ПКМ для меню",
-        ));
+        response
+            .clone()
+            .on_hover_text(t("Notifications", "Уведомления"));
     }
     fn toggle(&mut self) {
         self.open = !self.open;
@@ -637,7 +590,9 @@ impl Center {
             }
         }
         let light = !ctx.style().visuals.dark_mode;
-        if !self.open && self.prompt.is_none() {
+        let history = self.prompt.is_none();
+        let reveal = theme::motion(ctx, Id::new("notification-history"), self.open, 0.18);
+        if history && !self.open && reveal <= 0. {
             self.toasts(ctx, light);
             return false;
         }
@@ -645,7 +600,6 @@ impl Center {
         let mut close = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         let mut yes = false;
         let mut install = false;
-        let history = self.open;
         let mut clear = false;
         let mut removed = None;
         let update = self
@@ -658,8 +612,19 @@ impl Center {
         let panel = Area::new(Id::new(("notice-center", history)))
             .order(Order::Foreground)
             .movable(false)
-            .anchor(Align2::RIGHT_BOTTOM, vec2(-14., -14.))
+            .fade_in(!history)
+            .interactable(!history || self.open)
+            .anchor(
+                Align2::RIGHT_BOTTOM,
+                vec2(-14., -14. + if history { 12. * (1. - reveal) } else { 0. }),
+            )
             .show(ctx, |ui| {
+                if history {
+                    ui.set_opacity(reveal);
+                    if !self.open {
+                        ui.disable();
+                    }
+                }
                 if let Some((msg, act)) = &self.prompt {
                     let (frame, ink) = card(
                         if matches!(act, Action::Install) {
@@ -699,8 +664,6 @@ impl Center {
                                 .color(pal.fg),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let (r, _) = ui.allocate_exact_size(vec2(16., 28.), Sense::hover());
-                            close |= dismiss(ui, r.center(), Kind::Info.ink(light));
                             if !self.history.is_empty() {
                                 clear = action(ui, t("Clear all", "Очистить все"), 0.93, false);
                             }
@@ -745,7 +708,11 @@ impl Center {
                     });
                 }
             });
-        if history && !std::mem::take(&mut self.just_opened) && panel.response.clicked_elsewhere() {
+        if self.open
+            && !std::mem::take(&mut self.just_opened)
+            && panel.response.clicked_elsewhere()
+            && ctx.input(|i| i.pointer.primary_clicked())
+        {
             close = true;
         }
         if clear {
@@ -757,6 +724,7 @@ impl Center {
             self.open = false;
             self.prompt = None;
             self.active.clear();
+            ctx.request_repaint();
         }
         if install {
             self.install_prompt();
