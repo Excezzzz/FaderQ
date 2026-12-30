@@ -526,17 +526,14 @@ fn sidebar(ctx: &Context, app: &mut App, s: f32, width: f32) {
             if width > 205.
                 && let Some(version) = app.session.notices.version()
             {
-                clip.text(
-                    at(width - 14., bottom - 179.),
-                    Align2::RIGHT_CENTER,
-                    if version.len() <= 6 {
-                        format!("↑ {version}")
-                    } else {
-                        "↑".to_owned()
-                    },
-                    FontId::proportional(11. * s),
-                    pal.accent,
-                );
+                let font = FontId::proportional(11. * s);
+                let tag = clip.layout_no_wrap(version.to_string(), font, pal.accent);
+                if tag.size().x <= (width - 164.) * s {
+                    let c = at(width - 14., bottom - 179.) - vec2(tag.size().x * 0.5, 0.);
+                    let r = Rect::from_center_size(c, tag.size() + vec2(10., 4.) * s);
+                    clip.rect_filled(r, 4., pal.accent.gamma_multiply(0.13));
+                    clip.galley(c - tag.size() * 0.5, tag, pal.accent);
+                }
             }
             let expanded = app.session.prefs.expanded;
             paint(

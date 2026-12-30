@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.4
+
+- Separate notification cards use gray for information, orange for warnings and red for errors.
+- The latest version and its Update button stay in the notification center after the five-second card fades.
+- Check for stable releases at startup and every six hours. Show a new release found in the tray when the window gets focus.
+
 ## 1.0.3
 
 - Restart automatically after a confirmed in-app upgrade. The public 1.0.2 updater still needs one manual restart.

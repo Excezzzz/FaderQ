@@ -98,6 +98,69 @@ fn visibility(age: f32, duration: f32) -> f32 {
     let x = (age.min(LIFETIME - age) / duration).clamp(0., 1.);
     x * x * (3. - 2. * x)
 }
+fn action(ui: &mut Ui, label: &str, s: f32, primary: bool) -> bool {
+    let pal = theme::palette(ui.ctx());
+    let font = FontId::proportional(13. * s);
+    let text = ui.painter().layout_no_wrap(label.to_owned(), font, pal.fg);
+    let size = vec2(text.size().x + 24. * s, 30. * s);
+    let (r, hit) = ui.allocate_exact_size(size, Sense::click());
+    let hit = hit.on_hover_cursor(CursorIcon::PointingHand);
+    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
+    let hover = theme::motion(
+        ui.ctx(),
+        hit.id.with("hover"),
+        hit.hovered() || hit.has_focus(),
+        0.1,
+    );
+    let base = if primary { pal.accent } else { pal.fg };
+    let amount = if hit.is_pointer_button_down_on() {
+        0.26
+    } else {
+        0.08 + 0.08 * hover
+    };
+    ui.painter().rect_filled(r, 5., base.gamma_multiply(amount));
+    if primary || hit.has_focus() {
+        ui.painter().rect_stroke(
+            r,
+            5.,
+            Stroke::new(1_f32, base.gamma_multiply(0.42 + hover * 0.4)),
+            StrokeKind::Inside,
+        );
+    }
+    ui.painter()
+        .galley_with_override_text_color(r.center() - text.size() * 0.5, text, base);
+    hit.clicked()
+}
+
+fn update_card(ui: &mut Ui, version: &str, ink: Ink, busy: bool) -> bool {
+    let mut clicked = false;
+    ui.horizontal_wrapped(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(19., 34.), Sense::hover());
+        Kind::Update.symbol(ui.painter(), r.center(), theme::palette(ui.ctx()).accent);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.;
+            ui.label(
+                RichText::new(format!("FaderQ {version}"))
+                    .size(14.)
+                    .color(ink.text),
+            );
+            ui.label(
+                RichText::new(t("New version available", "Доступна новая версия"))
+                    .size(12.)
+                    .color(ink.icon),
+            );
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if busy {
+                ui.spinner();
+            } else {
+                clicked = action(ui, t("Update", "Обновить"), 1., true);
+            }
+        });
+    });
+    clicked
+}
+
 fn message(ui: &mut Ui, entry: &Entry, ink: Ink, compact: bool) -> bool {
     let mut close = false;
     let width = ui.available_width();
@@ -161,6 +224,8 @@ pub struct Center {
     open: bool,
     unread: bool,
     active: VecDeque<Instant>,
+    pending_update: bool,
+    next_check: Option<Instant>,
     just_opened: bool,
     work: Option<Work>,
     pub restart: Option<updater::Installation>,
@@ -183,6 +248,7 @@ impl Center {
     }
     fn check(&mut self, manual: bool) {
         if self.work.is_none() {
+            self.next_check = Some(Instant::now() + Duration::from_secs(6 * 3600));
             self.work = Some(Work::Check(std::thread::spawn(updater::check), manual));
         }
     }
@@ -208,15 +274,30 @@ impl Center {
         self.unread = !self.open;
         if !self.open && self.prompt.is_none() {
             if self.active.len() >= STACK {
-                let idx = self
+                let priority = |k| match k {
+                    Kind::Info => 0,
+                    Kind::Warning => 1,
+                    Kind::Error => 2,
+                    Kind::Update => 3,
+                };
+                let (idx, lowest) = self
                     .active
                     .iter()
-                    .position(|at| {
-                        self.history
-                            .iter()
-                            .any(|e| e.at == *at && e.kind == Kind::Info)
+                    .enumerate()
+                    .map(|(i, at)| {
+                        (
+                            i,
+                            self.history
+                                .iter()
+                                .find(|e| e.at == *at)
+                                .map_or(0, |e| priority(e.kind)),
+                        )
                     })
-                    .unwrap_or(0);
+                    .min_by_key(|(_, rank)| *rank)
+                    .unwrap();
+                if priority(kind) < lowest {
+                    return;
+                }
                 self.active.remove(idx);
             }
             self.active.push_back(now);
@@ -281,6 +362,12 @@ impl Center {
         for (msg, err) in POSTED.lock().unwrap().drain(..) {
             if err { self.error(msg) } else { self.info(msg) }
         }
+        if self.restart.is_none()
+            && self.prompt.is_none()
+            && self.next_check.is_some_and(|at| Instant::now() >= at)
+        {
+            self.check(false);
+        }
         let done = match &self.work {
             None => return,
             Some(Work::Check(j, _)) => j.is_finished(),
@@ -294,17 +381,16 @@ impl Center {
         match self.work.take().unwrap() {
             Work::Check(j, manual) => match j.join().map_err(failed).and_then(|v| v) {
                 Ok(r) => {
+                    self.pending_update = r.as_ref().is_some_and(|new| {
+                        manual
+                            || self.pending_update
+                            || self
+                                .release
+                                .as_ref()
+                                .is_none_or(|old| old.version != new.version)
+                    });
                     self.release = r;
-                    if let Some(r) = &self.release {
-                        self.push(
-                            format!(
-                                "{} {}",
-                                t("FaderQ update available", "Доступна новая версия FaderQ"),
-                                r.version
-                            ),
-                            Kind::Update,
-                        );
-                    } else if manual {
+                    if manual && self.release.is_none() {
                         self.info(t(
                             "FaderQ is up to date",
                             "Установлена последняя версия FaderQ",
@@ -377,34 +463,41 @@ impl Center {
                 crate::i18n::set_ru(russian);
             }
         });
-        self.updates(ui);
+        self.updates(ui, 1.);
     }
-    pub fn updates(&mut self, ui: &mut Ui) {
+    pub fn updates(&mut self, ui: &mut Ui, s: f32) {
+        let pal = theme::palette(ui.ctx());
         ui.horizontal_wrapped(|ui| {
-            ui.weak(concat!("FaderQ ", env!("CARGO_PKG_VERSION")));
-            match &self.work {
-                Some(Work::Check(..)) => {
-                    ui.label(t("Checking…", "Проверка…"));
-                }
-                Some(Work::Install(..)) => {
-                    ui.label(t("Installing…", "Установка…"));
-                }
-                None => {
-                    if let Some(r) = &self.release {
-                        if ui
-                            .button(format!("{} {}", t("Install", "Установить"), r.version))
-                            .clicked()
-                        {
-                            self.install_prompt();
+            ui.set_row_height(34. * s);
+            ui.label(
+                RichText::new(concat!("FaderQ ", env!("CARGO_PKG_VERSION")))
+                    .size(14. * s)
+                    .color(pal.fg),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let status = match &self.work {
+                    Some(Work::Check(..)) => t("Checking…", "Проверка…"),
+                    Some(Work::Install(..)) => t("Installing…", "Установка…"),
+                    None => {
+                        if let Some(r) = &self.release {
+                            let text = format!("{} {}", t("Update to", "Обновить до"), r.version);
+                            if action(ui, &text, s, true) {
+                                self.install_prompt();
+                            }
+                        } else if action(
+                            ui,
+                            t("Check for updates", "Проверить обновления"),
+                            s,
+                            false,
+                        ) {
+                            self.check(true);
                         }
-                    } else if ui
-                        .button(t("Check for updates", "Проверить обновления"))
-                        .clicked()
-                    {
-                        self.check(true);
+                        return;
                     }
-                }
-            }
+                };
+                ui.label(RichText::new(status).size(13. * s).color(pal.muted));
+                ui.add(Spinner::new().size(13. * s));
+            });
         });
     }
     fn toasts(&mut self, ctx: &Context, light: bool) {
@@ -412,6 +505,13 @@ impl Center {
         let now = Instant::now();
         self.active
             .retain(|at| now.duration_since(*at).as_secs_f32() < LIFETIME);
+        if !self.active.is_empty() && self.release.is_none() {
+            self.active.retain(|at| {
+                self.history
+                    .iter()
+                    .any(|e| e.at == *at && e.kind != Kind::Update)
+            });
+        }
         if self.active.is_empty() {
             return;
         }
@@ -436,7 +536,7 @@ impl Center {
                 ));
             }
             let (frame, ink) = card(entry.kind, light);
-            let width = (ctx.screen_rect().width() - 60.).clamp(170., 278.);
+            let width = (ctx.screen_rect().width() - 60.).clamp(170., 300.);
             let id = Id::new(("notice", at));
             let y = theme::transition(ctx, id.with("y"), bottom, 0.16);
             let response = Area::new(id)
@@ -449,21 +549,16 @@ impl Center {
                     ui.set_opacity(fade);
                     frame.show(ui, |ui| {
                         ui.set_width(width);
-                        if message(ui, entry, ink, true) {
+                        if entry.kind == Kind::Update {
+                            if let Some(r) = &self.release {
+                                install |= update_card(ui, &r.version, ink, self.work.is_some());
+                            }
+                        } else if message(ui, entry, ink, true) {
                             closed = Some(*at);
-                        }
-                        if entry.kind == Kind::Update && self.release.is_some() {
-                            ui.add_space(4.);
-                            install |= ui
-                                .add_enabled(
-                                    self.work.is_none(),
-                                    Button::new(t("Download and install", "Скачать и установить")),
-                                )
-                                .clicked();
                         }
                     });
                 });
-            bottom += response.response.rect.height() + 6.;
+            bottom += response.response.rect.height() + 10.;
         }
         if let Some(at) = closed {
             self.active.retain(|a| *a != at);
@@ -476,6 +571,13 @@ impl Center {
         self.poll(ctx);
         if self.restart.is_some() {
             return true;
+        }
+        // Background polling must not spend the five-second toast lifetime in the tray.
+        if self.pending_update && self.prompt.is_none() && ctx.input(|i| i.focused) {
+            self.pending_update = false;
+            if let Some(r) = &self.release {
+                self.push(format!("FaderQ {}", r.version), Kind::Update);
+            }
         }
         let light = !ctx.style().visuals.dark_mode;
         if !self.open && self.prompt.is_none() {
@@ -496,7 +598,14 @@ impl Center {
             .anchor(Align2::RIGHT_BOTTOM, vec2(-14., -14.))
             .show(ctx, |ui| {
                 if let Some((msg, act)) = &self.prompt {
-                    let (frame, ink) = card(Kind::Warning, light);
+                    let (frame, ink) = card(
+                        if matches!(act, Action::Install) {
+                            Kind::Update
+                        } else {
+                            Kind::Warning
+                        },
+                        light,
+                    );
                     frame.show(ui, |ui| {
                         ui.set_width(w);
                         ui.add(Label::new(RichText::new(msg).size(13.).color(ink.text)).wrap());
@@ -509,71 +618,61 @@ impl Center {
                                 #[cfg(target_os = "linux")]
                                 Action::Purge => t("Delete and quit", "Удалить и выйти"),
                             };
-                            yes = ui
-                                .add(
-                                    Button::new(RichText::new(label).color(ink.fill))
-                                        .fill(ink.icon),
-                                )
-                                .clicked();
-                            close |= ui
-                                .add(
-                                    Button::new(
-                                        RichText::new(t("Cancel", "Отмена")).color(ink.text),
-                                    )
-                                    .frame(false),
-                                )
-                                .clicked();
+                            yes = action(ui, label, 1., true);
+                            close |= action(ui, t("Cancel", "Отмена"), 1., false);
                         });
                     });
                     return;
                 }
-                Frame::new()
-                    .fill(pal.surface)
-                    .stroke(Stroke::new(1_f32, pal.line))
-                    .corner_radius(10)
-                    .inner_margin(10)
-                    .show(ui, |ui| {
+                ui.set_width(w + 24.);
+                ui.spacing_mut().item_spacing = vec2(8., 10.);
+                let (header, _) = card(Kind::Info, light);
+                header.show(ui, |ui| {
+                    ui.set_width(w);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(t("Notifications", "Уведомления"))
+                                .size(14.)
+                                .color(pal.fg),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            close |= action(ui, t("Close", "Закрыть"), 0.93, false);
+                            if self.history.iter().any(|e| e.kind != Kind::Update) {
+                                clear = action(ui, t("Clear", "Очистить"), 0.93, false);
+                            }
+                        });
+                    });
+                });
+                if let Some(r) = &self.release {
+                    let (frame, ink) = card(Kind::Update, light);
+                    frame.show(ui, |ui| {
                         ui.set_width(w);
-                        ui.spacing_mut().item_spacing = vec2(7., 6.);
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(t("Notifications", "Уведомления"))
-                                    .size(14.)
-                                    .strong()
-                                    .color(pal.fg),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                close |= ui
-                                    .add(
-                                        Button::new(RichText::new("×").size(17.).color(pal.muted))
-                                            .frame(false),
-                                    )
-                                    .clicked();
-                                if !self.history.is_empty() {
-                                    clear = ui.small_button(t("Clear", "Очистить")).clicked();
-                                }
+                        install = update_card(ui, &r.version, ink, self.work.is_some());
+                    });
+                }
+                let mut entries = self
+                    .history
+                    .iter()
+                    .filter(|e| e.kind != Kind::Update)
+                    .peekable();
+                if entries.peek().is_none() {
+                    if self.release.is_none() {
+                        header.show(ui, |ui| {
+                            ui.set_width(w);
+                            ui.weak(t("No notifications", "Нет уведомлений"));
+                        });
+                    }
+                } else {
+                    ScrollArea::vertical().max_height(h).show(ui, |ui| {
+                        for e in entries {
+                            let (frame, ink) = card(e.kind, light);
+                            frame.show(ui, |ui| {
+                                ui.set_width(w);
+                                message(ui, e, ink, false);
                             });
-                        });
-                        ScrollArea::vertical().max_height(h).show(ui, |ui| {
-                            if self.history.is_empty() {
-                                ui.weak(t("No notifications", "Нет уведомлений"));
-                            }
-                            for e in &self.history {
-                                let (frame, ink) = card(e.kind, light);
-                                frame.show(ui, |ui| {
-                                    message(ui, e, ink, false);
-                                });
-                            }
-                        });
-                        if self.release.is_some() {
-                            install = ui
-                                .add_enabled(
-                                    self.work.is_none(),
-                                    Button::new(t("Download and install", "Скачать и установить")),
-                                )
-                                .clicked();
                         }
                     });
+                }
             });
         if history && !std::mem::take(&mut self.just_opened) && panel.response.clicked_elsewhere() {
             close = true;
@@ -659,6 +758,19 @@ mod tests {
         assert!(c.prompt.is_some() && !c.open && c.active.is_empty());
         c.toggle();
         assert!(c.prompt.is_none());
+    }
+    #[test]
+    fn update_survives_a_burst_of_status_messages() {
+        let mut c = Center::default();
+        c.push("FaderQ 9.0".into(), Kind::Update);
+        c.error("first");
+        c.warning("second");
+        c.error("third");
+        c.info("connected");
+        assert_eq!(c.active.len(), STACK);
+        assert!(c.active.contains(&c.history[4].at));
+        assert!(c.active.contains(&c.history[3].at));
+        assert!(c.active.contains(&c.history[1].at));
     }
     #[test]
     fn one_card_per_audio_failure() {

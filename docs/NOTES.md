@@ -1,4 +1,4 @@
-# FaderQ 1.0.3
+# FaderQ 1.0.4
 
 A native desktop mixer for controlling individual apps, with optional MIDI hardware. Linux also includes parametric EQ, per-route effects, microphone processing and live metering.
 
@@ -12,12 +12,11 @@ A native desktop mixer for controlling individual apps, with optional MIDI hardw
 
 ## What changed
 
-- After you confirm an update, FaderQ can now restart automatically. Audio processing may pause briefly during the restart.
-- Linux saves the active profile and returns to the window or tray. A local installation checks that the new executable runs before replacing the old one. For distribution packages, FaderQ waits up to ten minutes for the requested version to appear.
-- Windows Setup can wait for FaderQ to exit and reopen it after a successful in-app upgrade. Manual installations keep their existing behavior.
-- Linux now honors `--no-midi` together with `--background`.
+- Separate notification cards use gray for information, orange for warnings and red for errors.
+- The latest version and its Update button stay in the notification center after the five-second card fades.
+- Check for stable releases at startup and every six hours. Show a new release found in the tray when the window gets focus.
 
-## Upgrading to 1.0.3
+## Upgrading to 1.0.4
 
 The updater in the running version handles the restart. If you have the public 1.0.2 build, check for updates in Settings and follow the manual restart prompt this time. Automatic restart applies to future updates from 1.0.3 and to development builds that already include it. For 1.0.1 and portable copies, install the matching download manually.
 
@@ -29,7 +28,7 @@ The automatic restart was tested on Linux with the window open and in the tray. 
 
 **Package tests** · Installation and removal in Arch, Ubuntu 24.04, Fedora 45 and openSUSE Tumbleweed environments. RPM checks cover package dependencies and program files. Windows builds and setup, upgrade and removal are checked on GitHub Actions. Windows Setup and the RPM are unsigned.
 
-**Experimental MIDI** · Zoom R16/R24, Korg nanoKONTROL2, AKAI MIDImix, Behringer X-Touch, X-Touch Mini and BCF2000, Novation Launch Control XL Mk1/Mk2, PreSonus FaderPort v2 and Mackie Control Universal. These layouts use synthetic fixtures. See [controller modes and limitations](https://github.com/Excezzzz/FaderQ/blob/v1.0.3/docs/DEVICES.md). No motor or LED feedback.
+**Experimental MIDI** · Zoom R16/R24, Korg nanoKONTROL2, AKAI MIDImix, Behringer X-Touch, X-Touch Mini and BCF2000, Novation Launch Control XL Mk1/Mk2, PreSonus FaderPort v2 and Mackie Control Universal. These layouts use synthetic fixtures. See [controller modes and limitations](https://github.com/Excezzzz/FaderQ/blob/v1.0.4/docs/DEVICES.md). No motor or LED feedback.
 
 **Windows** · Core Audio sessions, Master, microphone endpoint, MIDI Learn and tray. No virtual devices, microphone cleanup or playback EQ on Windows. The installer and unit tests are checked separately from physical audio and MIDI hardware. Real Windows audio routing has not been verified.
 
