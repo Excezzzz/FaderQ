@@ -80,6 +80,8 @@ struct Snapshot {
     mic_custom: Custom,
     input: String,
     mic_on: bool,
+    #[serde(default)]
+    mic_channel: crate::output::MicChannel,
     selected: usize,
     mic_selected: usize,
     #[serde(default)]
@@ -100,6 +102,7 @@ impl Snapshot {
             mic_custom: app.mic.custom.clone(),
             input: app.mix.input.clone(),
             mic_on: app.mic_output.is_some(),
+            mic_channel: app.session.mic_channel,
             selected: app.eq.selected,
             mic_selected: app.mic.selected,
             mic_fx: app.session.mic_fx,
@@ -110,6 +113,7 @@ impl Snapshot {
 }
 pub struct Session {
     pub mic_fx: bool,
+    pub mic_channel: crate::output::MicChannel,
     pub prefs: Preferences,
     pub settings_open: bool,
     pub quit: bool,
@@ -136,6 +140,7 @@ impl Default for Session {
     fn default() -> Self {
         Self {
             mic_fx: false,
+            mic_channel: Default::default(),
             prefs: Preferences::default(),
             settings_open: false,
             quit: false,
@@ -324,11 +329,14 @@ impl App {
         self.mic.editor = true;
         self.eq.selected = saved.selected;
         self.mic.selected = saved.mic_selected;
+        self.eq.scroll = Default::default();
+        self.mic.scroll = Default::default();
         self.eq.sync_bands();
         self.mic.sync_bands();
         self.session.prefs = saved.prefs;
         self.mode = saved.mode;
         self.session.mic_fx = saved.mic_fx;
+        self.session.mic_channel = saved.mic_channel;
         self.mix.input = saved.input;
         self.mix.restore(saved.channels);
         self.mix.pan_target = None;
@@ -339,7 +347,11 @@ impl App {
         if saved.mic_on && self.session.prefs.restore_mic && self.mic_output.is_none() {
             self.mix.refresh_sync(true);
             if self.mix.inputs.iter().any(|(id, _)| id == &self.mix.input) {
-                match crate::output::Output::start(&self.mic.settings, Some(&self.mix.input)) {
+                match crate::output::Output::microphone(
+                    &self.mic.settings,
+                    &self.mix.input,
+                    saved.mic_channel,
+                ) {
                     Ok(out) => self.mic_output = Some(out),
                     Err(e) => self.error = e,
                 }
@@ -368,6 +380,7 @@ impl App {
             fresh.mix = Default::default();
             fresh.channels.clear();
             fresh.mic_on = false;
+            fresh.mic_channel = Default::default();
             fresh.selected = 0;
             fresh.mic_selected = 0;
             fresh.mic_fx = false;
@@ -701,16 +714,41 @@ mod tests {
     }
 
     #[test]
+    fn original_bands_survive_legacy_import_and_custom_recall() {
+        let mut app = test_app();
+        app.eq.add_band(99., 1.);
+        app.mic.add_band(99., 1.);
+        app.mic.select_preset(&zoom::PRESETS, Some(0));
+        let mut json = serde_json::to_value(Snapshot::from_app(&app)).unwrap();
+        for key in ["eq", "mic", "eq_custom", "mic_custom"] {
+            json[key].as_object_mut().unwrap().remove("original");
+        }
+        let saved = decode_profile(&json.to_string()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        app.session.db = Some(open_db(dir.path(), saved).unwrap());
+        app.activate("Default", true).unwrap();
+        app.mic.select_preset(&zoom::PRESETS, None);
+        for eq in [&mut app.eq, &mut app.mic] {
+            let extra = eq.settings.bands.iter().position(|b| b.hz == 99.).unwrap();
+            assert!(eq.remove_band(extra));
+            eq.bind(0, None);
+            assert!(!eq.remove_band(0));
+        }
+    }
+
+    #[test]
     fn variable_bands_and_faders_survive_reopening() {
         let dir = tempfile::tempdir().unwrap();
         let mut saved = Snapshot::from_app(&test_app());
         let band = saved.eq.bands[0];
         let max = crate::eq::MAX_BANDS;
         saved.eq.bands.clear();
+        saved.eq.original.clear();
         saved.eq.faders = Some(vec![]);
         saved.eq_custom.bands = Some(vec![band; 2]);
         saved.eq_custom.faders = Some(vec![Some(3), None]);
         saved.mic.bands = vec![band; max];
+        saved.mic.original.resize(max, false);
         let mut map = vec![None; max];
         map[max - 1] = Some(2);
         saved.mic.faders = Some(map);
@@ -732,6 +770,24 @@ mod tests {
     }
 
     #[test]
+    fn mic_channel_is_local_to_each_profile() {
+        use crate::output::MicChannel;
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app();
+        let mut legacy = serde_json::to_value(Snapshot::from_app(&app)).unwrap();
+        legacy.as_object_mut().unwrap().remove("mic_channel");
+        let saved = decode_profile(&legacy.to_string()).unwrap();
+        assert_eq!(saved.mic_channel, MicChannel::Stereo);
+        app.session.db = Some(open_db(dir.path(), saved).unwrap());
+        app.activate("Default", true).unwrap();
+        app.session.mic_channel = MicChannel::Right;
+        app.edit_profile("New", "Fresh").unwrap();
+        assert_eq!(app.session.mic_channel, MicChannel::Stereo);
+        app.switch_profile("Default").unwrap();
+        assert_eq!(app.session.mic_channel, MicChannel::Right);
+    }
+
+    #[test]
     fn channel_count_is_local_to_each_profile() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = test_app();
@@ -748,7 +804,6 @@ mod tests {
         assert_eq!(app.mix.channel_count(), 9);
         assert_eq!(app.mix.strips[8].key, "Pinned");
         assert_eq!(app.mix.strips[9].key, "Output");
-        assert_eq!(app.mix.page, 0);
         app.switch_profile("Fresh").unwrap();
         assert_eq!(app.mix.channel_count(), 7);
         let mut bad = Snapshot::from_app(&app);
@@ -850,6 +905,7 @@ mod tests {
             mic_custom: Default::default(),
             input: "input".into(),
             mic_on: false,
+            mic_channel: crate::output::MicChannel::Right,
             selected: 2,
             mic_selected: 3,
             mic_fx: true,

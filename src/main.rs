@@ -25,6 +25,8 @@ mod eyedropper;
 mod icons;
 mod identity;
 mod input;
+#[cfg(target_os = "linux")]
+mod jack;
 mod learn;
 #[cfg(target_os = "linux")]
 mod meter;
@@ -604,7 +606,7 @@ impl App {
     fn sync_audio(&mut self, ctx: &egui::Context) {
         self.save_session(false);
         if let Some(output) = &mut self.mic_output {
-            if let Err(e) = output.update(&self.mic.settings) {
+            if let Err(e) = output.update_channel(&self.mic.settings, self.session.mic_channel) {
                 self.error = e;
                 self.mic_output = None;
             } else {
@@ -637,6 +639,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arg = std::env::args().nth(1);
     let background = arg.as_deref() == Some("--background");
     match arg.as_deref() {
+        Some("--jack-worker") => return jack::run(),
         Some("--purge-user-data") => return Ok(runtime::clear_profiles()?),
         Some("--quit") => {
             runtime::quit()?;
@@ -742,6 +745,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     use winit::platform::run_on_demand::EventLoopExtRunOnDemand;
     let mut events =
         winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event().build()?;
+    let jack = matches!(engine.borrow().app.source, Source::Device(_)).then(jack::Bridge::start);
     let _tray = matches!(engine.borrow().app.source, Source::Device(_)).then(tray::start);
     loop {
         if engine.borrow().background {
@@ -795,6 +799,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         engine.borrow_mut().closed();
     }
     let purge = engine.borrow().app.transport.purge_on_exit;
+    drop(jack);
     drop(engine);
     if purge {
         runtime::clear_profiles()?;

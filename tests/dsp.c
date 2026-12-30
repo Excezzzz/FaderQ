@@ -789,7 +789,33 @@ static void preset_burst(void) {
     cleanup(p);
 }
 
+static void dual_mono(void) {
+    Processor *p = start(true);
+    constant_input(.125f, -.5f);
+    for (int pass = 0; pass < 2; pass++) {
+        controls[BYPASS] = pass;
+        for (int side = 1; side <= 2; side++) {
+            controls[MIC_CHANNEL] = side;
+            run(p, BLOCK);
+            assert(!memcmp(out[0], out[1], sizeof(out[0])));
+            assert(out[0][BLOCK - 1] == in[side - 1][0]);
+        }
+    }
+    controls[BYPASS] = 0;
+    controls[REVERB] = 60;
+    for (int i = 0; i < 10; i++) {
+        run(p, BLOCK);
+        assert(!memcmp(out[0], out[1], sizeof(out[0])));
+    }
+    controls[MIC_CHANNEL] = 1;
+    constant_input(0, .5f);
+    run(p, BLOCK);
+    for (int i = 0; i < BLOCK; i++) assert(!out[0][i] && !out[1][i]);
+    cleanup(p);
+}
+
 int main(void) {
+    dual_mono();
     imaging();
     mono_bass(44100);
     mono_bass(96000);
@@ -806,7 +832,7 @@ int main(void) {
     assert(ports && count == PORTS - TRIM + TEST_BANDS * 3);
     assert(!strcmp(ports[19], "StereoWidth") && !strcmp(ports[20], "MonoBass"));
     assert(!strcmp(ports[21], "ExpThreshold") && !strcmp(ports[22], "ExpRatio"));
-    assert(!strcmp(ports[23], "ExpRelease") && !strcmp(ports[24], "LimitRelease") && !strcmp(ports[25], "b0_Freq"));
+    assert(!strcmp(ports[23], "ExpRelease") && !strcmp(ports[24], "LimitRelease") && !strcmp(ports[25], "MicChannel") && !strcmp(ports[26], "b0_Freq"));
     assert(!strcmp(ports[count-1], "b15_Gain"));
     bell_accuracy(192000, 20, 10, 12);
     bell_accuracy(44100, 32, 8, -12);

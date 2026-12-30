@@ -193,7 +193,11 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
                     app.error = e;
                 }
             } else if app.mix.inputs.iter().any(|(id, _)| id == &app.mix.input) {
-                if let Err(e) = app.session.preview.temporary(&app.mix.input, &eq.settings) {
+                if let Err(e) = app.session.preview.temporary(
+                    &app.mix.input,
+                    &eq.settings,
+                    app.session.mic_channel,
+                ) {
                     app.error = e;
                 }
             } else {
@@ -255,7 +259,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         } else if !app.mix.inputs.iter().any(|(key, _)| key == &app.mix.input) {
             app.error = "Select a microphone first".into();
         } else {
-            match Output::start(&eq.settings, Some(&app.mix.input)) {
+            match Output::microphone(&eq.settings, &app.mix.input, app.session.mic_channel) {
                 Ok(out) => *output = Some(out),
                 Err(e) => app.error = e,
             }
@@ -285,9 +289,10 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
 }
 
 #[test]
-fn secondary_click_deletes_last_graph_band() {
+fn secondary_click_preserves_unassigned_original_band() {
     let ctx = Context::default();
     let mut eq = eq::Eq::new(&[1000.]);
+    eq.bind(0, None);
     let mut point = Id::NULL;
     for pressed in [None, Some(true), Some(false)] {
         let mut input = RawInput::default();
@@ -315,8 +320,8 @@ fn secondary_click_deletes_last_graph_band() {
             });
         });
     }
-    assert!(eq.settings.bands.is_empty());
-    assert_eq!(eq.picked.len(), 1);
+    assert_eq!(eq.settings.bands.len(), 1);
+    assert_eq!(eq.picked.len(), 2);
     assert_eq!(eq.selected, 0);
 }
 
@@ -555,13 +560,127 @@ fn choose(
     picked
 }
 
-fn channel_toolbar(
-    ui: &mut Ui,
-    m: &mut crate::mixer::Mixer,
-    origin: Pos2,
-    s: f32,
-) -> std::ops::Range<usize> {
-    use crate::mixer::{DEFAULT_CHANNELS as PAGE, MAX_CHANNELS};
+/// Offset in strip widths keeps the same channels visible across window resizes.
+#[derive(Default)]
+pub(crate) struct StripScroll {
+    offset: f32,
+    selected: Option<usize>,
+    reveal: Option<usize>,
+}
+
+impl StripScroll {
+    pub fn reveal(&mut self, i: usize) {
+        self.reveal = Some(i);
+    }
+
+    pub fn layout(
+        &mut self,
+        ui: &mut Ui,
+        id: Id,
+        r: Rect,
+        count: usize,
+        selected: Option<usize>,
+        s: f32,
+    ) -> StripLayout {
+        let slots = count.clamp(1, crate::mixer::DEFAULT_CHANNELS);
+        let width = r.width() / (slots + 1) as f32;
+        let mut viewport = r;
+        viewport.max.x -= width;
+        let limit = count.saturating_sub(slots) as f32;
+        let changed = self.selected != selected;
+        self.selected = selected;
+        let target = self.reveal.take().or(selected.filter(|_| changed));
+        if let Some(i) = target.filter(|&i| i < count) {
+            self.offset = self.offset.clamp((i + 1) as f32 - slots as f32, i as f32);
+        }
+        self.offset = self.offset.clamp(0., limit);
+        if limit > 0. {
+            let bar = Rect::from_min_max(viewport.left_bottom() - vec2(0., 14. * s), viewport.max);
+            let resp = ui
+                .interact(bar, id, Sense::click_and_drag())
+                .on_hover_cursor(CursorIcon::Grab);
+            let fraction = slots as f32 / count as f32;
+            let unit = bar.width() / count as f32;
+            if resp.dragged() {
+                self.offset += resp.drag_delta().x / unit;
+            } else if resp.clicked()
+                && let Some(pos) = resp.interact_pointer_pos()
+            {
+                self.offset = (pos.x - bar.left()) / unit - slots as f32 / 2.;
+            } else if ui.rect_contains_pointer(r) && !Popup::is_any_open(ui.ctx()) {
+                let delta = ui.input_mut(|input| {
+                    if input.modifiers.alt || input.pointer.any_down() {
+                        return Vec2::ZERO;
+                    }
+                    std::mem::take(&mut input.smooth_scroll_delta)
+                });
+                self.offset -= if delta.x.abs() > delta.y.abs() {
+                    delta.x
+                } else {
+                    delta.y
+                } / width;
+            }
+            self.offset = self.offset.clamp(0., limit);
+            let pal = crate::theme::palette(ui.ctx());
+            let track = Rect::from_center_size(bar.center(), vec2(bar.width(), 4. * s));
+            let thumb = Rect::from_min_size(
+                track.min + vec2(self.offset * unit, 0.),
+                vec2(track.width() * fraction, track.height()),
+            );
+            ui.painter().rect_filled(track, 3. * s, pal.line);
+            ui.painter().rect_filled(
+                thumb,
+                3. * s,
+                if resp.hovered() || resp.dragged() {
+                    pal.accent
+                } else {
+                    pal.muted
+                },
+            );
+        }
+        StripLayout {
+            width,
+            viewport,
+            offset: self.offset,
+            count,
+            slots,
+        }
+    }
+}
+
+pub(crate) struct StripLayout {
+    pub width: f32,
+    viewport: Rect,
+    offset: f32,
+    count: usize,
+    slots: usize,
+}
+
+impl StripLayout {
+    pub fn overflow(&self) -> bool {
+        self.count > self.slots
+    }
+
+    // Include partial strips, clipping both painting and pointer interaction.
+    // Master always occupies the final column outside the scrolling viewport.
+    pub fn columns(&self, clip: Rect) -> impl Iterator<Item = (usize, f32, Rect)> + '_ {
+        let first = self.offset.floor() as usize;
+        let end = (self.offset.ceil() as usize + self.slots).min(self.count);
+        let visible = clip.intersect(self.viewport);
+        (first..end)
+            .map(move |i| {
+                (
+                    i,
+                    self.viewport.left() + (i as f32 + 0.5 - self.offset) * self.width,
+                    visible,
+                )
+            })
+            .chain([(self.count, self.viewport.right() + self.width / 2., clip)])
+    }
+}
+
+fn channel_toolbar(ui: &mut Ui, m: &mut crate::mixer::Mixer, origin: Pos2, s: f32) {
+    use crate::mixer::MAX_CHANNELS;
     let pal = crate::theme::palette(ui.ctx());
     let at = |x| origin + vec2(x * s, 0.);
     let control = |ui: &mut Ui, x, id, symbol: &str, hint: &str, enabled| {
@@ -637,40 +756,6 @@ fn channel_toolbar(
         14. * s,
         pal.fg,
     );
-    if n <= PAGE {
-        return 0..n;
-    }
-    if control(
-        ui,
-        212.,
-        "channel-prev",
-        "‹",
-        "Previous channels",
-        m.page > 0,
-    ) {
-        m.page -= 1;
-    }
-    if control(
-        ui,
-        342.,
-        "channel-next",
-        "›",
-        "Next channels",
-        (m.page + 1) * PAGE < n,
-    ) {
-        m.page += 1;
-    }
-    // Backfill the final page so Master and the fader rails stay in place.
-    let first = (m.page * PAGE).min(n - PAGE);
-    text(
-        ui.painter(),
-        at(277.),
-        Align2::CENTER_CENTER,
-        format!("{} – {}", first + 1, first + PAGE),
-        14. * s,
-        pal.muted,
-    );
-    first..first + PAGE
 }
 
 pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
@@ -682,11 +767,10 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
     let p = ui.painter().clone();
     let m = &mut app.mix;
     // Use the free space between the Mixer heading and Sort auto in the title row.
-    let visible = channel_toolbar(ui, m, r.min + vec2(124., -25.) * s, s);
+    channel_toolbar(ui, m, r.min + vec2(124., -25.) * s, s);
     let n = m.channel_count();
     let mut assign = None;
     let mut route = None;
-    let step = r.width() / (visible.len() + 1) as f32;
     let scope = Rect::from_min_size(r.min, vec2(r.width(), 62. * s));
     for f in [
         20., 50., 100., 200., 500., 1000., 2000., 5000., 10000., 20000.,
@@ -720,9 +804,16 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
         crate::curve::spectrum(&p.with_clip_rect(scope), scope, s, levels);
     }
     r.min.y += 92. * s;
+    let selected = m.selected_pan();
+    let layout = m
+        .scroll
+        .layout(ui, Id::new("mix-scroll"), r, n, selected, s);
+    let step = layout.width;
     // Keep room for the readouts, reset buttons and scale inside each strip.
     let s = s.min(step / 116.).min(r.height() / 460.);
-    for (column, i) in visible.chain([n]).enumerate() {
+    for (i, x, clip) in layout.columns(ui.clip_rect()) {
+        ui.set_clip_rect(clip);
+        let p = ui.painter().clone();
         let master = i == n;
         let hardware = if master {
             app.profile.extra.master
@@ -733,7 +824,6 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
             .and_then(|index| app.state.values.get(index))
             .copied()
             .and_then(eq::position);
-        let x = r.left() + (column as f32 + 0.5) * step;
         let col = Rect::from_min_max(
             pos2(x - step / 2., r.top()),
             pos2(x + step / 2., r.bottom()),
@@ -1060,6 +1150,10 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
         let resp = ui
             .interact(hit, Id::new(("volume", i)), Sense::click_and_drag())
             .on_hover_cursor(CursorIcon::ResizeVertical);
+        if layout.overflow() {
+            resp.clone()
+                .on_hover_text("Scroll to browse channels · Alt + scroll to adjust volume");
+        }
         let ink = if c.muted { pal.muted } else { color };
         p.text(
             at(148.),
@@ -1180,7 +1274,7 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
         if action.clicked() {
             m.mute(i);
         }
-        let scroll = if resp.hovered() {
+        let scroll = if resp.hovered() && (!layout.overflow() || ui.input(|v| v.modifiers.alt)) {
             ui.input(|v| v.raw_scroll_delta.y.signum() * f32::from(v.raw_scroll_delta.y != 0.))
         } else {
             0.
@@ -1394,16 +1488,49 @@ fn independent_reset_buttons_at_minimum_window_size() {
     let master_position = rect(Id::new(("volume", master)));
     click(&mut app, Id::new("channel-add"));
     assert_eq!(app.mix.channel_count(), 9);
-    assert_eq!(app.mix.page, 1);
-    assert_eq!(rect(Id::new(("volume", 9usize))), master_position);
+    let master_id = Id::new(("volume", 9usize));
+    assert_eq!(rect(master_id), master_position);
+    assert_eq!(app.mix.scroll.offset, 1.);
     assert!(screen.contains_rect(rect(Id::new(("pin", 8usize)))));
-    click(&mut app, Id::new("channel-prev"));
-    assert_eq!(app.mix.page, 0);
-    click(&mut app, Id::new("channel-next"));
-    assert_eq!(app.mix.page, 1);
+    let fader = Id::new(("volume", 2usize));
+    let before = app.mix.strips[2].level;
+    let wheel = |delta| {
+        vec![
+            Event::PointerMoved(rect(fader).center()),
+            Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta,
+                modifiers: Modifiers::NONE,
+            },
+        ]
+    };
+    frame(&mut app, wheel(vec2(0., 8.)));
+    assert!((0. ..1.).contains(&app.mix.scroll.offset));
+    assert_eq!(app.mix.strips[2].level, before);
+    let partial = app.mix.scroll.offset;
+    frame(&mut app, wheel(vec2(5., 0.)));
+    assert!(app.mix.scroll.offset < partial);
+    assert_eq!(rect(master_id), master_position);
+    let bar = rect(Id::new("mix-scroll"));
+    let start = bar.center();
+    let end = bar.left_center();
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    frame(
+        &mut app,
+        vec![Event::PointerMoved(start), button(start, true)],
+    );
+    frame(&mut app, vec![Event::PointerMoved(end)]);
+    frame(&mut app, vec![button(end, false)]);
+    assert_eq!(app.mix.scroll.offset, 0.);
+    assert_eq!(rect(master_id), master_position);
     click(&mut app, Id::new("channel-remove"));
     assert_eq!(app.mix.channel_count(), 8);
-    assert_eq!(app.mix.page, 0);
+    assert_eq!(app.mix.scroll.offset, 0.);
 
     let mut panel = Id::NULL;
     let _ = ctx.run(RawInput::default(), |ctx| {
@@ -1441,5 +1568,32 @@ fn independent_reset_buttons_at_minimum_window_size() {
             assert_eq!(eq.settings, expected);
             assert!(!eq.picked[i]);
         }
+        let master = rect(bank.with(("eqf", expected.bands.len())));
+        let eq = if mic { &mut app.mic } else { &mut app.eq };
+        assert!(eq.append_band());
+        frame(&mut app, vec![]);
+        let bank = panel.with(("eq-bank", mic, 9usize));
+        assert_eq!(rect(bank.with(("eqf", 9usize))), master);
+        assert!(rect(bank.with(("eqf", 8usize))).right() < master.left());
+        let eq = if mic { &mut app.mic } else { &mut app.eq };
+        assert_eq!(eq.scroll.offset, 1.);
+        frame(
+            &mut app,
+            vec![
+                Event::PointerMoved(master.center()),
+                Event::MouseWheel {
+                    unit: MouseWheelUnit::Point,
+                    delta: vec2(7., 0.),
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+        let eq = if mic { &mut app.mic } else { &mut app.eq };
+        assert!(eq.scroll.offset > 0. && eq.scroll.offset < 1.);
+        eq.selected = 0;
+        frame(&mut app, vec![]);
+        let eq = if mic { &app.mic } else { &app.eq };
+        assert_eq!(eq.scroll.offset, 0.);
+        assert_eq!(rect(bank.with(("eqf", 9usize))), master);
     }
 }

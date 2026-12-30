@@ -280,6 +280,7 @@ pub fn graph(ui: &mut Ui, r: Rect, eq: &mut Eq, s: f32, fine: bool, spectrum: Op
             .on_hover_cursor(CursorIcon::Grab);
         let dragging = resp.dragged_by(PointerButton::Primary);
         if resp.clicked() || dragging {
+            eq.scroll.reveal(i);
             eq.selected = i;
             eq.editor = true;
         }
@@ -308,6 +309,7 @@ pub fn graph(ui: &mut Ui, r: Rect, eq: &mut Eq, s: f32, fine: bool, spectrum: Op
             let scroll = ui.input(|v| v.raw_scroll_delta.y);
             if scroll != 0. {
                 b.q = (b.q * (scroll * 0.003).exp()).clamp(0.2, 10.);
+                eq.scroll.reveal(i);
                 eq.selected = i;
                 eq.editor = true;
             }
@@ -667,13 +669,6 @@ fn thumb_position(ctx: &Context, id: Id, target: f32, direct: bool) -> f32 {
     crate::theme::glide(ctx, id, target, direct)
 }
 
-const PAGE_SIZE: usize = 8;
-
-fn band_page(count: usize, selected: usize) -> std::ops::Range<usize> {
-    let first = selected.min(count.saturating_sub(1)) / PAGE_SIZE * PAGE_SIZE;
-    first..(first + PAGE_SIZE).min(count)
-}
-
 pub fn bank(ui: &mut Ui, r: Rect, app: &mut App, s: f32) {
     let pal = crate::theme::palette(ui.ctx());
     let mic = app.mode == Mode::Mic;
@@ -681,53 +676,15 @@ pub fn bank(ui: &mut Ui, r: Rect, app: &mut App, s: f32) {
     let count = eq.settings.bands.len();
     let p = ui.painter().clone();
     let id = ui.id().with(("eq-bank", mic, count));
-    let mut r = r;
-    if count > PAGE_SIZE {
-        let pages = count.div_ceil(PAGE_SIZE);
-        let x = r.left() + 34. * s;
-        label(&p, pos2(x, r.top() + 16. * s), "Bands", 13. * s, pal.muted);
-        for page in 0..pages {
-            let start = page * PAGE_SIZE;
-            let end = (start + PAGE_SIZE).min(count);
-            let center = pos2(
-                x,
-                r.center().y + (page as f32 - (pages - 1) as f32 / 2.) * 42. * s,
-            );
-            let rect = Rect::from_center_size(center, vec2(60., 34.) * s);
-            let resp = ui
-                .interact(rect, id.with(("page", page)), Sense::click())
-                .on_hover_cursor(CursorIcon::PointingHand);
-            let active = eq.selected / PAGE_SIZE == page;
-            if resp.clicked() && !active {
-                eq.selected = start;
-                eq.editor = true;
-            }
-            let ink = if active { pal.accent } else { pal.fg };
-            let caption = if end == start + 1 {
-                end.to_string()
-            } else {
-                format!("{}–{}", start + 1, end)
-            };
-            resp.widget_info(|| {
-                WidgetInfo::selected(WidgetType::SelectableLabel, true, active, &caption)
-            });
-            p.rect_filled(
-                rect,
-                6. * s,
-                if active {
-                    ink.gamma_multiply(0.13)
-                } else if resp.hovered() {
-                    pal.hover
-                } else {
-                    pal.surface
-                },
-            );
-            label(&p, center, caption, 14. * s, ink);
-        }
-        r.min.x += 74. * s;
-    }
-    let slots = count.clamp(1, PAGE_SIZE);
-    let width = r.width() / (slots + 1) as f32;
+    let layout = eq.scroll.layout(
+        ui,
+        ui.id().with(("eq-scroll", mic)),
+        r,
+        count,
+        Some(eq.selected),
+        s,
+    );
+    let width = layout.width;
     let s = s.min(width / 112.).min(r.height() / 155.);
     if count == 0 {
         label(
@@ -739,10 +696,14 @@ pub fn bank(ui: &mut Ui, r: Rect, app: &mut App, s: f32) {
         );
     }
     let direct = ui.input(|v| v.pointer.primary_down());
-    for (column, i) in band_page(count, eq.selected).chain([count]).enumerate() {
+    for (i, x, clip) in layout.columns(ui.clip_rect()) {
+        ui.set_clip_rect(clip);
+        let p = ui.painter().clone();
         let master = i == count;
-        let column = if master { slots } else { column };
-        let x = r.left() + width * (column as f32 + 0.5);
+        let mut r = r;
+        if !master && layout.overflow() {
+            r.max.y -= 14. * s;
+        }
         let hardware = if master {
             app.profile.extra.master
         } else {
@@ -1117,6 +1078,9 @@ mod tests {
         gesture(&ctx, &mut eq, Primary, at, at);
         gesture(&ctx, &mut eq, Secondary, at, away);
         assert_eq!(eq.settings.bands, [b]);
+        gesture(&ctx, &mut eq, Secondary, at, at);
+        assert_eq!(eq.settings.bands, [b]);
+        eq.bind(0, None);
         let out = gesture(&ctx, &mut eq, Secondary, at, at);
         assert!(eq.settings.bands.is_empty());
         let has_ring = |out: FullOutput| {
@@ -1128,26 +1092,22 @@ mod tests {
         ctx.style_mut(|v| v.animation_time = 0.);
         assert!(!has_ring(graph_frame(&ctx, &mut eq, vec![])));
         assert!(has_ring(gesture(&ctx, &mut eq, Primary, at, at)));
+        eq.bind(0, None);
         assert!(!has_ring(gesture(&ctx, &mut eq, Secondary, at, at)));
     }
 
     #[test]
-    fn plus_appends_until_full_and_pages_cover_each_band_once() {
+    fn plus_appends_and_selects_each_new_band_until_full() {
         let ctx = Context::default();
         let mut eq = Eq::new(&[]);
         let plus = pos2(1071., 357.);
-        assert!(band_page(0, 0).is_empty());
         for i in 0..eq::MAX_BANDS {
             let previous = eq.settings.bands.clone();
             gesture(&ctx, &mut eq, PointerButton::Primary, plus, plus);
             assert_eq!(eq.settings.bands[..i], previous);
             assert_eq!(eq.settings.bands.len(), i + 1);
             assert_eq!(eq.selected, i);
-            let page = band_page(i + 1, eq.selected);
-            assert!(page.contains(&i) && page.len() <= PAGE_SIZE);
         }
-        assert_eq!(band_page(16, 7), 0..8);
-        assert_eq!(band_page(16, 8), 8..16);
         let full = eq.settings.clone();
         gesture(&ctx, &mut eq, PointerButton::Primary, plus, plus);
         let empty = pos2(400., 100.);

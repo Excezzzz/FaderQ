@@ -10,6 +10,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[repr(u8)]
+pub enum MicChannel {
+    #[default]
+    Stereo = 0,
+    Left = 1,
+    Right = 2,
+}
+
 unsafe extern "C" {
     fn pw_init(argc: *mut i32, argv: *mut *mut *mut c_char);
     fn msd_memfd() -> i32;
@@ -20,6 +29,7 @@ unsafe extern "C" {
         bands: usize,
     ) -> *mut c_void;
     fn msd_gain_reduction(filter: *mut c_void) -> f32;
+    fn msd_filter_input_peak(filter: *mut c_void) -> f32;
     fn msd_filter_rate(filter: *mut c_void) -> u32;
     fn msd_fade_out(filter: *mut c_void) -> bool;
     fn msd_update(filter: *mut c_void, values: *const f32, count: usize) -> i32;
@@ -62,9 +72,11 @@ fn config(name: &str, source: Option<&str>, sink: Option<&str>, path: &str) -> S
         (
             "FaderQ Mic",
             format!(
-                r#"node.name = "{name}.in" node.passive = true target.object = "{source}" node.dont-fallback = true"#
+                r#"node.name = "{name}.in" node.passive = true stream.dont-remix = false channelmix.disable = false target.object = "{source}" node.dont-fallback = true"#
             ),
-            format!(r#"node.name = "{name}" media.class = Audio/Source priority.session = 1"#),
+            format!(
+                r#"node.name = "{name}" media.class = Audio/Source audio.channels = 2 audio.position = [ FL FR ] priority.session = 1"#
+            ),
         )
     } else {
         (
@@ -118,6 +130,7 @@ fn wet_headroom(settings: &Settings, rate: u32) -> f32 {
 fn params(
     settings: &Settings,
     mic: bool,
+    channel: MicChannel,
     rate: u32,
     previous: Option<(&Settings, u32, f32)>,
 ) -> Vec<f32> {
@@ -128,7 +141,7 @@ fn params(
         _ => 10f32.powf(-wet_headroom(settings, rate) / 20.),
     };
     let fx = settings.fx.applied();
-    let mut values = Vec::with_capacity(25 + 3 * MAX_BANDS);
+    let mut values = Vec::with_capacity(26 + 3 * MAX_BANDS);
     values.extend([
         gain,
         settings.master,
@@ -155,6 +168,7 @@ fn params(
         fx.exp_ratio,
         fx.exp_release,
         fx.limit_release,
+        channel as u8 as f32,
     ]);
     for b in &settings.bands {
         values.extend([b.hz, b.q, if b.enabled { b.gain } else { 0. }]);
@@ -171,6 +185,7 @@ pub struct Output {
     name: String,
     filter: Filter,
     mic: bool,
+    channel: MicChannel,
     last: Option<Settings>,
     wet_gain: f32,
     rate: u32,
@@ -194,7 +209,7 @@ impl Output {
     }
     pub fn routed(settings: &Settings) -> Result<Self, String> {
         let original = crate::routing::output_target()?;
-        let mut out = Self::spawn(settings, None, Some(&original))?;
+        let mut out = Self::spawn(settings, None, Some(&original), MicChannel::Stereo)?;
         let mut routes = crate::routing::Routes::new(&out.name, original)?;
         routes.processing(true)?;
         out.routes = Some(routes);
@@ -213,13 +228,22 @@ impl Output {
         self.mic_route = Some(route);
         Ok(())
     }
+    #[cfg(test)]
     pub fn start(settings: &Settings, source: Option<&str>) -> Result<Self, String> {
-        Self::spawn(settings, source, None)
+        Self::spawn(settings, source, None, MicChannel::Stereo)
+    }
+    pub fn microphone(
+        settings: &Settings,
+        source: &str,
+        channel: MicChannel,
+    ) -> Result<Self, String> {
+        Self::spawn(settings, Some(source), None, channel)
     }
     fn spawn(
         settings: &Settings,
         source: Option<&str>,
         sink: Option<&str>,
+        channel: MicChannel,
     ) -> Result<Self, String> {
         for id in source.into_iter().chain(sink) {
             if id.is_empty()
@@ -268,6 +292,7 @@ impl Output {
             name,
             filter,
             mic: source.is_some(),
+            channel,
             last: None,
             wet_gain: 1.,
             rate: 0,
@@ -276,6 +301,10 @@ impl Output {
         };
         out.update(settings)?;
         Ok(out)
+    }
+    pub fn input_peak(&self) -> f32 {
+        // Atomic read from this graph's private module.
+        unsafe { msd_filter_input_peak(self.filter.handle.as_ptr()) }
     }
     pub fn gain_reduction(&self) -> f32 {
         // The module remains loaded until Filter::drop. Only reads atomic telemetry.
@@ -318,6 +347,13 @@ impl Output {
         Ok(self.refresh_delay(target))
     }
     pub fn update(&mut self, settings: &Settings) -> Result<(), String> {
+        self.update_channel(settings, self.channel)
+    }
+    pub fn update_channel(
+        &mut self,
+        settings: &Settings,
+        channel: MicChannel,
+    ) -> Result<(), String> {
         if settings.bands.len() > MAX_BANDS {
             return Err(format!("EQ supports up to {MAX_BANDS} bands"));
         }
@@ -332,14 +368,15 @@ impl Output {
             0 => 48000,
             hz => hz,
         };
-        let changed = self.rate != rate
+        let changed = self.channel != channel
+            || self.rate != rate
             || (self.last.as_ref() != Some(settings) && (urgent || Instant::now() >= self.next));
         let values = changed.then(|| {
             let previous = self
                 .last
                 .as_ref()
                 .map(|last| (last, self.rate, self.wet_gain));
-            params(settings, self.mic, rate, previous)
+            params(settings, self.mic, channel, rate, previous)
         });
         let (ptr, len) = values
             .as_ref()
@@ -353,6 +390,7 @@ impl Output {
             ));
         }
         if let Some(values) = values {
+            self.channel = channel;
             self.wet_gain = values[0];
             self.rate = rate;
             self.last = Some(settings.clone());
@@ -367,9 +405,12 @@ mod tests {
     fn dsp_control_order() {
         let settings = crate::eq::Eq::new(&[1234.]).settings;
         for mic in [false, true] {
-            let params = super::params(&settings, mic, 48000, None);
-            assert_eq!(params.len(), 25 + 3 * crate::eq::MAX_BANDS);
-            assert_eq!(&params[19..26], &[100., 0., -50., 1., 180., 120., 1234.]);
+            let params = super::params(&settings, mic, Default::default(), 48000, None);
+            assert_eq!(params.len(), 26 + 3 * crate::eq::MAX_BANDS);
+            assert_eq!(
+                &params[19..27],
+                &[100., 0., -50., 1., 180., 120., 0., 1234.]
+            );
         }
     }
 
@@ -385,9 +426,9 @@ mod tests {
         for mic in [false, true] {
             for n in [0, 8, MAX_BANDS, 7, 0] {
                 settings.bands = all[..n].to_vec();
-                let values = super::params(&settings, mic, 48000, None);
-                assert_eq!(values.len(), 25 + 3 * MAX_BANDS);
-                for (i, triple) in values[25..].as_chunks::<3>().0.iter().enumerate() {
+                let values = super::params(&settings, mic, Default::default(), 48000, None);
+                assert_eq!(values.len(), 26 + 3 * MAX_BANDS);
+                for (i, triple) in values[26..].as_chunks::<3>().0.iter().enumerate() {
                     if i < n {
                         assert_eq!(*triple, [all[i].hz, 1., -3.]);
                     } else {
@@ -410,17 +451,20 @@ mod tests {
         settings.fx.width = 42.;
         // A sentinel makes accidental recomputation observable even if gains match.
         let previous = Some((&last, 48000, 0.125));
-        assert_eq!(super::params(settings, false, 48000, previous)[0], 0.125);
+        assert_eq!(
+            super::params(settings, false, Default::default(), 48000, previous)[0],
+            0.125
+        );
         for rate in [44100, 96000] {
             assert_eq!(
-                super::params(settings, false, rate, previous),
-                super::params(settings, false, rate, None)
+                super::params(settings, false, Default::default(), rate, previous),
+                super::params(settings, false, Default::default(), rate, None)
             );
         }
         settings.bands[1].gain = -3.;
         assert_eq!(
-            super::params(settings, false, 48000, previous),
-            super::params(settings, false, 48000, None)
+            super::params(settings, false, Default::default(), 48000, previous),
+            super::params(settings, false, Default::default(), 48000, None)
         );
     }
 
@@ -996,7 +1040,7 @@ fn isolated_spectrum() {
     let mut dry = settings.clone();
     dry.bypass = true;
     measure("direct", "MSD_Test", &dry, 0.16);
-    let mut output = Output::spawn(&dry, None, Some("MSD_Test")).unwrap();
+    let mut output = Output::spawn(&dry, None, Some("MSD_Test"), MicChannel::Stereo).unwrap();
     thread::sleep(Duration::from_millis(200));
     measure("bypass", &output.name, &dry, 0.16);
     output.update(&settings).unwrap();
@@ -1026,7 +1070,10 @@ fn isolated_spectrum() {
             .filter(|pair| pair[0].contains("trim:"))
             .map(|pair| (pair[0].to_owned(), pair[1].to_owned()))
             .collect();
-        assert_eq!(values.len(), params(&settings, false, 48000, None).len());
+        assert_eq!(
+            values.len(),
+            params(&settings, false, Default::default(), 48000, None).len()
+        );
         values
     };
     let before = controls(&output);
@@ -1068,4 +1115,93 @@ fn isolated_spectrum() {
     output.update(&settings).unwrap();
     measure("master", &output.name, &settings, 0.16);
     measure("square", &output.name, &settings, 0.99);
+}
+
+#[test]
+#[ignore = "requires private PipeWire server and synthetic source"]
+fn isolated_dual_mono() {
+    let dir = std::env::var("PIPEWIRE_RUNTIME_DIR").unwrap();
+    assert!(dir.ends_with("/target/pw-test"));
+    assert_eq!(
+        std::env::var("PULSE_SERVER").unwrap(),
+        format!("unix:{dir}/pulse/native")
+    );
+    assert_eq!(crate::pulse::default_sink().unwrap(), "MSD_Test");
+    let mut play = Command::new("pacat")
+        .args([
+            "--playback",
+            "--device=MSD_Test",
+            "--format=float32le",
+            "--rate=48000",
+            "--channels=2",
+            "--latency-msec=40",
+        ])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = play.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || {
+        let data: Vec<_> = (0..4800)
+            .flat_map(|i| {
+                let x = (std::f32::consts::TAU * i as f32 / 48.).sin();
+                [x * 0.125, x * 0.5].into_iter().flat_map(f32::to_le_bytes)
+            })
+            .collect();
+        for _ in 0..80 {
+            if input.write_all(&data).is_err() {
+                break;
+            }
+        }
+    });
+    let settings = crate::eq::Eq::new(&crate::zoom::MIC_FREQ).settings;
+    let check = |out: &Output, expected: f32| {
+        let bytes = capture(out.mic_name(), 48000, 24000);
+        let mut peak = 0f32;
+        for frame in bytes[12000 * 8..].as_chunks::<8>().0 {
+            let [l, r] = frame.as_chunks::<4>().0 else {
+                unreachable!()
+            };
+            assert_eq!(l, r);
+            peak = peak.max(f32::from_le_bytes(*l).abs());
+        }
+        eprintln!("dual mono peak {peak}, expected {expected}");
+        assert!((out.input_peak() - expected).abs() < 0.005);
+        assert!((peak - expected).abs() < 0.005);
+    };
+    let mut mic = Output::microphone(&settings, "MSD_Input", MicChannel::Left).unwrap();
+    check(&mic, 0.125);
+    mic.update_channel(&settings, MicChannel::Right).unwrap();
+    check(&mic, 0.5);
+    drop(mic);
+    let module = Command::new("pactl")
+        .args([
+            "load-module",
+            "module-remap-source",
+            "source_name=MSD_Mono",
+            "master=MSD_Test.monitor",
+            "channels=1",
+            "channel_map=mono",
+            "master_channel_map=front-left",
+            "remix=no",
+        ])
+        .output()
+        .unwrap();
+    assert!(module.status.success());
+    std::thread::sleep(Duration::from_millis(300));
+    let mic = Output::microphone(&settings, "MSD_Mono", MicChannel::Left).unwrap();
+    check(&mic, 0.125);
+    drop(mic);
+    assert!(
+        Command::new("pactl")
+            .args([
+                "unload-module",
+                String::from_utf8_lossy(&module.stdout).trim()
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let _ = play.kill();
+    let _ = play.wait();
+    writer.join().unwrap();
 }

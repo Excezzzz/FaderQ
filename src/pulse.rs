@@ -264,35 +264,41 @@ pub fn recording_devices() -> Result<Vec<(String, String)>, String> {
 pub fn playback() -> Result<Vec<Endpoint>, String> {
     query!(get_sink_input_info_list, v, {
         let prop = |key| v.proplist.get_str(key);
-        prop("application.name").and_then(|label| {
-            let key = prop("application.id")
-                .or_else(|| prop("application.process.binary"))
-                .unwrap_or_else(|| label.clone());
-            if key == "pipewire"
-                || label.starts_with("FaderQ")
-                || label.starts_with("MidiSoundDeck")
-                || prop("node.name").as_deref().is_some_and(processor_node)
-                || prop("node.link-group").is_some()
-                || prop("stream.capture.sink").as_deref() == Some("true")
-                || prop("media.role").is_some_and(|s| s.eq_ignore_ascii_case("filter"))
-            {
-                return None;
-            }
-            Some(Endpoint {
-                index: v.index,
-                key,
-                label,
-                sink: v.sink,
-                serial: prop("object.serial")
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or(v.index.into()),
-                raw: v.volume,
-                map: v.channel_map,
-                volume: v.volume.max().0 as f32 / 65536.,
-                muted: v.mute,
-                channels: v.volume.len(),
+        let bridge = prop("node.name").is_some_and(|s| s.starts_with("fq-jack-out-"));
+        prop("application.name")
+            .or_else(|| prop("application.process.binary"))
+            .or_else(|| prop("node.description"))
+            .or_else(|| prop("node.name"))
+            .or_else(|| prop("media.name"))
+            .and_then(|label| {
+                let key = prop("application.id")
+                    .or_else(|| prop("application.process.binary"))
+                    .unwrap_or_else(|| label.clone());
+                if key == "pipewire"
+                    || label.starts_with("FaderQ")
+                    || label.starts_with("MidiSoundDeck")
+                    || prop("node.name").as_deref().is_some_and(processor_node)
+                    || (!bridge && prop("node.link-group").is_some())
+                    || prop("stream.capture.sink").as_deref() == Some("true")
+                    || prop("media.role").is_some_and(|s| s.eq_ignore_ascii_case("filter"))
+                {
+                    return None;
+                }
+                Some(Endpoint {
+                    index: v.index,
+                    key,
+                    label,
+                    sink: v.sink,
+                    serial: prop("object.serial")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(v.index.into()),
+                    raw: v.volume,
+                    map: v.channel_map,
+                    volume: v.volume.max().0 as f32 / 65536.,
+                    muted: v.mute,
+                    channels: v.volume.len(),
+                })
             })
-        })
     })
 }
 pub fn change(target: Option<(&str, bool, u8)>, change: Change<'_>) -> Result<(), String> {

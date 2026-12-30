@@ -46,3 +46,4 @@ done
 cargo test --locked --offline isolated_signal -- --ignored --nocapture
 cargo test --locked --offline isolated_meters -- --ignored --nocapture
 cargo test --locked --offline isolated_preview -- --ignored
+cargo test --locked --offline isolated_dual_mono -- --ignored --nocapture

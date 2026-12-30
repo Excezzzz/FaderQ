@@ -34,18 +34,18 @@ enum {
     DRY_L, DRY_R, OUT_L, OUT_R, TRIM, MASTER, BYPASS, MUTE,
     DENOISE, HIGHPASS, THRESHOLD, RATIO, ATTACK, RELEASE, MAKEUP, CEILING, LIMITER,
     LOWPASS, REVERB, DECAY, PREDELAY, DAMPING, WIDTH,
-    STEREO_WIDTH, MONO_BASS, EXP_THRESHOLD, EXP_RATIO, EXP_RELEASE, LIMIT_RELEASE, PORTS
+    STEREO_WIDTH, MONO_BASS, EXP_THRESHOLD, EXP_RATIO, EXP_RELEASE, LIMIT_RELEASE, MIC_CHANNEL, PORTS
 };
 static const char *const names[PORTS] = {
     "DryL", "DryR", "OutL", "OutR", "Mult", "Master", "Bypass", "Mute",
     "Denoise", "Highpass", "Threshold", "Ratio", "Attack", "Release", "Makeup", "Ceiling", "Limiter",
     "Lowpass", "Reverb", "Decay", "Predelay", "Damping", "Width",
-    "StereoWidth", "MonoBass", "ExpThreshold", "ExpRatio", "ExpRelease", "LimitRelease"
+    "StereoWidth", "MonoBass", "ExpThreshold", "ExpRatio", "ExpRelease", "LimitRelease", "MicChannel"
 };
 enum { INPUT = 1, OUTPUT = 2, CONTROL = 4, AUDIO = 8, BOUNDED = 3 };
 static const int types[PORTS] = {
     INPUT|AUDIO, INPUT|AUDIO, OUTPUT|AUDIO, OUTPUT|AUDIO,
-    [TRIM ... LIMIT_RELEASE] = INPUT|CONTROL
+    [TRIM ... MIC_CHANNEL] = INPUT|CONTROL
 };
 static const Hint hints[PORTS] = {
     [TRIM ... MUTE] = {BOUNDED, 0, 1},
@@ -59,7 +59,8 @@ static const Hint hints[PORTS] = {
     [DAMPING] = {BOUNDED, 1000, 18000}, [WIDTH] = {BOUNDED, 0, 150},
     [STEREO_WIDTH] = {BOUNDED, 0, 200}, [MONO_BASS] = {BOUNDED, 0, 300},
     [EXP_THRESHOLD] = {BOUNDED, -80, 0}, [EXP_RATIO] = {BOUNDED, 1, 8},
-    [EXP_RELEASE] = {BOUNDED, 20, 1000}, [LIMIT_RELEASE] = {BOUNDED, 20, 1000}
+    [EXP_RELEASE] = {BOUNDED, 20, 1000}, [LIMIT_RELEASE] = {BOUNDED, 20, 1000},
+    [MIC_CHANNEL] = {BOUNDED, 0, 2}
 };
 
 typedef struct {
@@ -273,6 +274,7 @@ typedef struct {
     float rate;
     unsigned ramp;
     bool mic, voice_dirty;
+    unsigned mic_channel;
     Crossfade path;
     Ramp trim, makeup, amount, neural;
     Butterworth hp, lp, side_hp;
@@ -330,6 +332,22 @@ static atomic_int shutdown_state;
 // The process loads a private module per graph. Publish the most recent block
 // without locking the audio thread or touching the processor from the GUI.
 static _Atomic unsigned reduction_db100;
+// Positive IEEE floats sort like unsigned words. The UI drains the peak
+// between repaints, with one lock-free publication per selected input block.
+static atomic_uint input_peak;
+float msd_input_peak(void) {
+    unsigned word = atomic_exchange(&input_peak, 0);
+    float peak;
+    memcpy(&peak, &word, sizeof(peak));
+    return peak;
+}
+static void publish_peak(float peak) {
+    unsigned word;
+    memcpy(&word, &peak, sizeof(word));
+    unsigned old = atomic_load(&input_peak);
+    while (old < word && !atomic_compare_exchange_weak(&input_peak, &old, word)) {}
+}
+
 static _Atomic unsigned sample_rate;
 unsigned msd_sample_rate(void) {
     return atomic_load_explicit(&sample_rate, memory_order_relaxed);
@@ -601,10 +619,20 @@ static void run(void *handle, unsigned long count) {
     Processor *p = handle;
     receive_controls(p);
     bool muted = control(p, MUTE) >= .5f || (p->mic && atomic_load(&privacy));
-    if (p->mic && muted) {
-        // Never leak buffered speech through bypass, shutdown or unmute.
-        memset(p->port[OUT_L], 0, count * sizeof(float));
-        memset(p->port[OUT_R], 0, count * sizeof(float));
+    unsigned channel = p->mic ? (unsigned)control(p, MIC_CHANNEL) : 0;
+    if (channel != p->mic_channel) atomic_store(&input_peak, 0);
+    if (channel) {
+        float peak = 0;
+        const float *source = p->port[DRY_L + channel - 1];
+        for (unsigned long i = 0; i < count; i++)
+            if (isfinite(source[i])) peak = fmaxf(peak, fabsf(source[i]));
+        publish_peak(peak);
+    }
+    if (p->mic && (muted || channel != p->mic_channel)) {
+        // Discard buffered speech on mute and when switching inputs.
+        p->mic_channel = channel;
+        p->reduction = 0;
+        p->limit = 1;
         atomic_store_explicit(&reduction_db100, 0, memory_order_relaxed);
         p->path = (Crossfade){0};
         p->neural = (Ramp){0};
@@ -619,7 +647,11 @@ static void run(void *handle, unsigned long count) {
             for (int c = 0; c < 2; c++) rnnoise_init(p->voice[c].model, NULL);
             p->voice_dirty = false;
         }
-        return;
+        if (muted) {
+            memset(p->port[OUT_L], 0, count * sizeof(float));
+            memset(p->port[OUT_R], 0, count * sizeof(float));
+            return;
+        }
     }
 
     unsigned ramp = p->ramp;
@@ -686,6 +718,7 @@ static void run(void *handle, unsigned long count) {
         // indefinitely, even after the input returned to silence.
         float dry[2] = {p->port[DRY_L][i], p->port[DRY_R][i]};
         for (int c = 0; c < 2; c++) if (!isfinite(dry[c])) dry[c] = 0;
+        if (channel) dry[0] = dry[1] = dry[channel - 1];
         double signal[2] = {dry[0], dry[1]};
         for (size_t j = 0; j < p->active_end; j++) peak_sample(&p->eq[j], signal);
         float x[2] = {signal[0], signal[1]};
@@ -712,7 +745,10 @@ static void run(void *handle, unsigned long count) {
         if (p->reduction > 0) gain *= amplitude(-p->reduction);
         for (int c = 0; c < 2; c++) x[c] = x[c] * trim * gain;
         if (p->room.active) reverberate(&p->room, x, ramp);
-        image_stereo(p, x);
+        // Stereo reverb can decorrelate identical inputs. Fold its return
+        // before limiting, keeping both output samples equal even in bypass.
+        if (channel) x[0] = x[1] = .5f * x[0] + .5f * x[1];
+        else image_stereo(p, x);
         float bound = 1;
         if (limiter) {
             float peak = fmaxf(fabsf(x[0]), fabsf(x[1]));

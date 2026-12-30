@@ -29,6 +29,7 @@ struct filter {
     bool (*return_dry)(void);
     unsigned (*reduction)(void);
     unsigned (*rate)(void);
+    float (*input_peak)(void);
     uint32_t id;
     bool stopped, running;
 };
@@ -116,7 +117,8 @@ struct filter *msd_open(const char *args, const char *name, const char *path, si
     f->return_dry = dlsym(f->module, "msd_return_dry");
     f->reduction = dlsym(f->module, "msd_reduction");
     f->rate = dlsym(f->module, "msd_sample_rate");
-    if (!f->return_dry || !f->reduction || !f->rate) goto fail;
+    f->input_peak = dlsym(f->module, "msd_input_peak");
+    if (!f->input_peak || !f->return_dry || !f->reduction || !f->rate) goto fail;
     const char *const *(*configure)(size_t, size_t *) = dlsym(f->module, "msd_configure");
     if (!configure) goto fail;
     f->controls = configure(bands, &f->count);
@@ -190,6 +192,10 @@ int msd_update(struct filter *f, const float *values, size_t count) {
     }
     pw_thread_loop_unlock(f->loop);
     return result;
+}
+
+float msd_filter_input_peak(struct filter *f) {
+    return f->input_peak();
 }
 
 unsigned msd_filter_rate(struct filter *f) {

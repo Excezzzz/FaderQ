@@ -8,7 +8,7 @@ FaderQ was built for the **Zoom R8 on EndeavourOS Linux** with PipeWire. Control
 
 **[Windows x64](docs/WINDOWS.md)** · Native Core Audio mixer with per-app controls, MIDI and a system tray. EQ, effects and virtual devices currently require Linux.
 
-[Download FaderQ 1.0](https://github.com/Excezzzz/FaderQ/releases) · [Tested platforms and controller modes](docs/NOTES.md)
+[Download FaderQ 1.0.1](https://github.com/Excezzzz/FaderQ/releases) · [Tested platforms and controller modes](docs/NOTES.md)
 
 ## Try it on Linux
 
@@ -28,7 +28,7 @@ To try the interface without opening MIDI ports or changing audio routes, run `f
 | **F4 · Effects** | Set filters, expansion, compression, reverb, stereo width, mono bass and peak limiting independently for playback and microphone. Voice cleanup uses RNNoise. |
 | **F5 · Settings** | Manage local profiles, change device defaults, bind transport controls and customize meters, colors and login behavior. |
 
-**Start with eight app strips** and add up to 64. Master remains independent of the strip count. On Linux, click empty graph space to add an EQ point or right-click a point to delete it. Assign a physical fader in the band editor. Use **MIDI Learn** in Settings for custom controllers.
+**Start with eight app strips** and add up to 64. Master remains independent of the strip count. On Linux, click empty graph space to add an EQ point or right-click an added point to delete it once its hardware binding is cleared. Assign a physical fader in the band editor. Use **MIDI Learn** in Settings for custom controllers.
 
 **With a Zoom R8**, move a physical fader through its saved level to take control without a jump. In the background the faders control app volumes. A manually pinned channel stays reserved even when the app closes.
 

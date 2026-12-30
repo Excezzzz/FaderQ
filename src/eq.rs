@@ -84,6 +84,8 @@ impl Default for Fx {
 pub struct Settings {
     #[serde(default)]
     pub faders: Option<Vec<Option<usize>>>,
+    #[serde(default)]
+    pub original: Vec<bool>,
     pub bands: Vec<Band>,
     #[serde(default)]
     pub fx: Fx,
@@ -122,12 +124,15 @@ pub fn axis(hz: f32) -> f32 {
 pub struct Custom {
     #[serde(default)]
     pub faders: Option<Vec<Option<usize>>>,
+    #[serde(default)]
+    pub original: Vec<bool>,
     pub bands: Option<Vec<Band>>,
     pub fx: Option<Fx>,
 }
 
 pub struct Eq {
     pub editor: bool,
+    pub scroll: crate::console::StripScroll,
     pub settings: Settings,
     pub custom: Custom,
     pub selected: usize,
@@ -147,8 +152,10 @@ impl Eq {
             .collect();
         Self {
             editor: true,
+            scroll: Default::default(),
             custom: Custom::default(),
             settings: Settings {
+                original: vec![true; defaults.len()],
                 bands: defaults.clone(),
                 faders: None,
                 fx: Fx::default(),
@@ -163,6 +170,7 @@ impl Eq {
     }
     pub fn flat(&self) -> Settings {
         Settings {
+            original: vec![true; self.defaults.len()],
             bands: self.defaults.clone(),
             faders: None,
             fx: Fx::default(),
@@ -195,6 +203,7 @@ impl Eq {
         let current = self.preset_index(presets);
         if let Some(i) = index {
             if current.is_none() {
+                self.custom.original.clone_from(&self.settings.original);
                 self.custom.bands = Some(self.settings.bands.clone());
                 self.custom.faders = self.settings.faders.clone();
             }
@@ -202,6 +211,7 @@ impl Eq {
         } else if current.is_some()
             && let Some(bands) = &self.custom.bands
         {
+            self.settings.original.clone_from(&self.custom.original);
             self.settings.bands.clone_from(bands);
             self.settings.faders = self.custom.faders.clone();
             self.sync_bands();
@@ -227,6 +237,22 @@ impl Eq {
                         used[slot] = true;
                     }
                 }
+            }
+        }
+        if self.settings.original.len() != n {
+            // Legacy profiles have no provenance. Prefer factory frequencies,
+            // then mapped filters for originals that were dragged off frequency.
+            let mut candidates: Vec<_> = (0..n).collect();
+            candidates.sort_by_key(|&i| {
+                let factory = self
+                    .defaults
+                    .iter()
+                    .any(|b| b.hz == self.settings.bands[i].hz);
+                (!factory, self.fader(i).is_none())
+            });
+            self.settings.original = vec![false; n];
+            for i in candidates.into_iter().take(self.defaults.len()) {
+                self.settings.original[i] = true;
             }
         }
     }
@@ -259,20 +285,47 @@ impl Eq {
         self.sync_bands();
     }
     pub fn add_band(&mut self, hz: f32, gain: f32) -> bool {
+        self.insert_band(hz, gain, false)
+    }
+    fn insert_band(&mut self, hz: f32, gain: f32, append: bool) -> bool {
         if self.settings.bands.len() >= MAX_BANDS || !hz.is_finite() || !gain.is_finite() {
             return false;
         }
-        let mut map = self.map();
-        let free = (0..8).find(|i| !map.contains(&Some(*i)));
-        map.push(free);
-        self.settings.faders = Some(map);
-        self.selected = self.settings.bands.len();
-        self.settings.bands.push(Band {
+        let band = Band {
             hz: hz.round().clamp(20., 20000.),
             gain: (gain * 10.).round().clamp(-120., 120.) / 10.,
             q: 1.,
             enabled: true,
-        });
+        };
+        if self.settings.original.len() != self.settings.bands.len() {
+            self.sync_bands();
+        }
+        // A drag may have crossed existing bands. Reorder only on graph insertion,
+        // keeping each hardware assignment attached to its original filter.
+        let mut rows: Vec<_> = self
+            .settings
+            .bands
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(i, band)| (band, (self.fader(i), self.settings.original[i])))
+            .collect();
+        let index = if append {
+            rows.len()
+        } else {
+            rows.sort_by(|a, b| a.0.hz.total_cmp(&b.0.hz));
+            rows.partition_point(|(other, _)| other.hz <= band.hz)
+        };
+        let free = (0usize..8)
+            .filter(|slot| !rows.iter().any(|(_, (f, _))| *f == Some(*slot)))
+            .min_by_key(|slot| slot.abs_diff(index));
+        rows.insert(index, (band, (free, false)));
+        let (bands, (map, original)) = rows.into_iter().unzip();
+        self.settings.original = original;
+        self.settings.bands = bands;
+        self.settings.faders = Some(map);
+        self.selected = index;
+        self.scroll.reveal(index);
         self.editor = true;
         self.sync_bands();
         true
@@ -298,15 +351,19 @@ impl Eq {
                 .unwrap();
             (gap[0] * gap[1]).sqrt()
         };
-        self.add_band(hz, 0.)
+        self.insert_band(hz, 0., true)
     }
     pub fn remove_band(&mut self, i: usize) -> bool {
-        if i >= self.settings.bands.len() {
+        if i >= self.settings.bands.len()
+            || self.settings.original.get(i) != Some(&false)
+            || self.fader(i).is_some()
+        {
             return false;
         }
         let mut map = self.map();
         map.remove(i);
         self.settings.faders = Some(map);
+        self.settings.original.remove(i);
         self.settings.bands.remove(i);
         if self.selected > i {
             self.selected -= 1;
@@ -336,6 +393,7 @@ impl Eq {
         }
     }
     pub fn preset(&mut self, values: &[f32]) {
+        self.settings.original = vec![true; self.defaults.len()];
         self.settings.bands.clone_from(&self.defaults);
         self.settings.faders = None;
         for (band, &gain) in self.settings.bands.iter_mut().zip(values) {
@@ -548,18 +606,69 @@ fn dynamic_mapping_survives_removal_and_custom_recall() {
     assert_eq!(e.fader(8), None);
     e.bind(8, Some(3));
     assert_eq!(e.fader(3), None);
-    e.remove_band(0);
-    assert_eq!(e.fader(7), Some(3));
+    assert!(!e.remove_band(3));
+    assert!(!e.remove_band(8));
     let custom = e.settings.clone();
     e.select_preset(&crate::zoom::PRESETS, Some(0));
     e.select_preset(&crate::zoom::PRESETS, None);
     assert_eq!(custom, e.settings);
-    while e.remove_band(0) {}
-    assert_eq!(e.slot(None), Some(0));
-    assert_eq!(e.slot(Some(0)), None);
-    for _ in 0..MAX_BANDS {
+    assert!(!e.remove_band(3));
+    e.bind(8, None);
+    assert!(e.remove_band(8));
+    assert_eq!(e.slot(None), Some(8));
+    for _ in 8..MAX_BANDS {
         assert!(e.append_band());
     }
     assert!(!e.append_band());
     assert_eq!(e.slot(None), Some(MAX_BANDS));
+}
+
+#[test]
+fn graph_insertion_restores_middle_slot_and_preserves_manual_assignments() {
+    let mut e = Eq::new(&crate::zoom::FREQ);
+    e.bind(0, Some(6));
+    e.bind(3, None);
+    e.settings.bands[3].hz = 450.;
+    assert!(e.add_band(280., 2.5));
+    assert_eq!(e.selected, 3);
+    assert_eq!(e.fader(3), Some(3));
+    assert_eq!(e.fader(0), Some(6));
+    assert_eq!(e.fader(7), Some(0));
+    assert!(!e.remove_band(3));
+    assert!(!e.remove_band(4));
+    assert_eq!(e.slot(None), Some(9));
+    assert!(e.add_band(180., -1.));
+    assert_eq!(e.selected, 3);
+    assert_eq!(e.fader(3), None);
+    assert_eq!(e.slot(Some(3)), Some(4));
+    assert_eq!(e.slot(None), Some(10));
+    assert!(e.remove_band(3));
+    assert!(e.settings.bands.windows(2).all(|p| p[0].hz <= p[1].hz));
+}
+
+#[test]
+fn crossing_before_insertion_keeps_the_binding_on_each_frequency() {
+    let mut e = Eq::new(&[100., 200., 300.]);
+    e.settings.bands[0].hz = 400.;
+    e.add_band(250., 1.);
+    assert_eq!(e.selected, 1);
+    assert_eq!(e.map(), [Some(1), Some(3), Some(2), Some(0)]);
+    assert_eq!(e.settings.bands[3].hz, 400.);
+}
+
+#[test]
+fn identical_unbound_bands_keep_their_origin_across_sort_and_save() {
+    let mut eq = Eq::new(&crate::zoom::FREQ);
+    eq.settings.bands[0].hz = 600.;
+    assert!(eq.add_band(600., 0.));
+    let extra = eq.selected;
+    eq.bind(extra - 1, None);
+    assert_eq!(eq.settings.bands[extra - 1], eq.settings.bands[extra]);
+    let saved = serde_json::to_string(&eq.settings).unwrap();
+    let mut loaded = Eq::new(&crate::zoom::FREQ);
+    loaded.settings = serde_json::from_str(&saved).unwrap();
+    loaded.sync_bands();
+    assert!(!loaded.remove_band(extra - 1));
+    assert!(loaded.remove_band(extra));
+    assert!(!loaded.remove_band(extra - 1));
 }

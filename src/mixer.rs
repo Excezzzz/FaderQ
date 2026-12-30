@@ -100,7 +100,7 @@ pub struct MixState {
 #[derive(Default)]
 pub struct Mixer {
     pub pan_target: Option<String>,
-    pub page: usize,
+    pub scroll: crate::console::StripScroll,
     pub strips: Vec<Channel>,
     pub apps: Vec<Channel>,
     pub sinks: Vec<Channel>,
@@ -221,7 +221,7 @@ impl Mixer {
         }
         // Insert before Master so its endpoint, pickup and queued writes move together.
         self.strips.insert(n, Channel::default());
-        self.page = n / DEFAULT_CHANNELS;
+        self.scroll.reveal(n);
         self.refresh = None;
         if !self.live {
             self.fill_and_restore(Vec::new());
@@ -242,7 +242,6 @@ impl Mixer {
         self.free_slot(last);
         self.state.empty.remove(&last);
         self.strips.remove(last);
-        self.page = self.page.min((last - 1) / DEFAULT_CHANNELS);
         self.refresh = None;
     }
 
@@ -255,7 +254,7 @@ impl Mixer {
     pub fn restore(&mut self, keys: Vec<(String, String)>) {
         self.baseline.clear();
         self.state.auto_keys.clear();
-        self.page = 0;
+        self.scroll = Default::default();
         // The serialized bindings include Master last. A new/legacy profile
         // without bindings must not inherit the previous profile's count.
         let count = if keys.is_empty() {

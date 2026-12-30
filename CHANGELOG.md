@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1
+
+- Linux now bridges direct stereo PipeWire JACK streams into the mixer and restores the original links on exit.
+- Added dual mono microphone output and per-profile channel selection.
+- Replaced EQ and mixer page buttons with horizontal scrolling. Protected original and hardware-bound EQ points, and inserted new bands in frequency order.
+
 ## 1.0.0
 
 First stable release. Added a shared x86-64 RPM for Fedora and openSUSE Tumbleweed alongside Arch, Ubuntu, Linux portable and Windows packages. See [platform features and test coverage](docs/NOTES.md).

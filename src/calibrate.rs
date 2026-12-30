@@ -1,6 +1,6 @@
 // Acoustic setup uses only short-window statistics from the existing input
 // meter. No raw samples are retained or sent to the playback device.
-use crate::eq::Fx;
+use crate::{eq::Fx, output::MicChannel};
 use eframe::egui::*;
 use std::time::{Duration, Instant};
 const FRAMES: usize = 2400;
@@ -10,6 +10,7 @@ const TOTAL: usize = 140;
 #[derive(Default)]
 pub struct Calibration {
     state: Stage,
+    channel: MicChannel,
     blocks: Vec<f32>,
     count: usize,
     power: [f64; 2],
@@ -33,8 +34,9 @@ enum Stage {
 }
 
 impl Calibration {
-    fn start(&mut self) {
+    fn start(&mut self, channel: MicChannel) {
         *self = Self {
+            channel,
             state: Stage::Measuring(Instant::now()),
             blocks: Vec::with_capacity(TOTAL),
             ..Self::default()
@@ -47,6 +49,12 @@ impl Calibration {
         }
         for frame in bytes.as_chunks::<8>().0 {
             for (ch, sample) in frame.as_chunks::<4>().0.iter().enumerate() {
+                if matches!(
+                    (self.channel, ch),
+                    (MicChannel::Left, 1) | (MicChannel::Right, 0)
+                ) {
+                    continue;
+                }
                 let x = f32::from_le_bytes(*sample);
                 if !x.is_finite() {
                     self.state = Stage::Problem("Invalid input sample. Check the source.");
@@ -128,7 +136,7 @@ impl Calibration {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, fx: &mut Fx, s: f32) {
+    pub fn show(&mut self, ui: &mut Ui, fx: &mut Fx, s: f32, channel: MicChannel) {
         let pal = crate::theme::palette(ui.ctx());
         let r = ui.available_rect_before_wrap();
         let button = |ui: &mut Ui, x: f32, w: f32, title: &str| {
@@ -148,7 +156,7 @@ impl Calibration {
         let text = match self.state {
             Stage::Idle => {
                 if button(ui, 0., 114., "Auto setup") {
-                    self.start();
+                    self.start(channel);
                 }
                 "Input active    /    Auto setup measures 2 s of room noise, then 5 s of speech."
                     .to_string()
@@ -170,7 +178,7 @@ impl Calibration {
             Stage::Problem(msg) => {
                 width = 194.;
                 if button(ui, 0., 82., "Retry") {
-                    self.start();
+                    self.start(channel);
                 }
                 if button(ui, 92., 82., "Dismiss") {
                     *self = Self::default();
@@ -227,7 +235,7 @@ mod tests {
     use super::*;
     fn measure(quiet: f32, voice: f32) -> Calibration {
         let mut c = Calibration::default();
-        c.start();
+        c.start(MicChannel::Stereo);
         for (amplitude, n) in [(quiet, QUIET), (voice, TOTAL - QUIET)] {
             let block = amplitude.to_le_bytes().repeat(FRAMES * 2);
             for _ in 0..n {
@@ -257,4 +265,17 @@ mod tests {
         assert_eq!(noisy.makeup, -2.);
         assert_eq!(noisy.threshold, -18.);
     }
+}
+
+#[test]
+fn unused_input_does_not_affect_calibration() {
+    let mut c = Calibration::default();
+    c.start(MicChannel::Right);
+    c.push(
+        &[1f32.to_le_bytes(), 0.25f32.to_le_bytes()]
+            .concat()
+            .repeat(FRAMES),
+    );
+    assert_eq!(c.peak, 0.25);
+    assert!((c.blocks[0] + 12.0412).abs() < 0.001);
 }

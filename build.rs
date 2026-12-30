@@ -4,6 +4,7 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
         return;
     }
+    println!("cargo:rerun-if-changed=src/jack.c");
     println!("cargo:rerun-if-changed=src/filter.c");
     println!("cargo:rerun-if-changed=src/pin.c");
     println!("cargo:rerun-if-changed=src/dsp.c");
@@ -12,6 +13,7 @@ fn main() {
         .expect("Install PipeWire development headers");
     cc::Build::new()
         .file("src/filter.c")
+        .file("src/jack.c")
         .file("src/pin.c")
         .includes(pw.include_paths)
         .flag("-std=gnu11")

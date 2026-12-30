@@ -142,8 +142,9 @@ impl Preview {
         &mut self,
         source: &str,
         settings: &crate::eq::Settings,
+        channel: crate::output::MicChannel,
     ) -> Result<(), String> {
-        let out = crate::output::Output::start(settings, Some(source))?;
+        let out = crate::output::Output::microphone(settings, source, channel)?;
         self.start(out.mic_name())?;
         self.temporary = Some(out);
         Ok(())
@@ -191,7 +192,9 @@ fn isolated_preview() {
     let mut preview = Preview::default();
     let mut heard = false;
     let eq = crate::eq::Eq::new(&crate::zoom::MIC_FREQ);
-    preview.temporary("MSD_Input", &eq.settings).unwrap();
+    preview
+        .temporary("MSD_Input", &eq.settings, Default::default())
+        .unwrap();
     while preview.active() {
         preview.poll().unwrap();
         heard |= preview.job.as_ref().is_some_and(|j| j.playback);

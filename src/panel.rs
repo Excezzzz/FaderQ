@@ -255,7 +255,7 @@ pub fn show(ctx: &Context, app: &mut App) {
                 Layout::left_to_right(Align::Center),
                 |ui| {
                     if app.mode==crate::Mode::Mic && app.mic_output.is_some() && app.session.meters.levels.is_some() && !app.mic.settings.muted && !app.session.preview.active() && !app.session.unfocused{
-                        app.session.meters.calibration.show(ui,&mut app.mic.settings.fx,s);
+                        app.session.meters.calibration.show(ui,&mut app.mic.settings.fx,s,app.session.mic_channel);
                         return;
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
@@ -681,13 +681,40 @@ fn header(ui: &mut Ui, app: &mut App, s: f32) {
     );
     let mic = app.mic_view();
     let meters = &app.session.meters;
+    use crate::output::MicChannel;
+    let channel = if mic && app.mic_output.is_some() {
+        app.session.mic_channel
+    } else {
+        MicChannel::Stereo
+    };
     let levels = if mic {
-        meters.levels
+        meters.levels.map(|mut levels| {
+            if channel != MicChannel::Stereo
+                && let Some(output) = &app.mic_output
+            {
+                // The raw Pulse meter measures both inputs, including the unused side.
+                let db = (20. * output.input_peak().log10()).max(-90.);
+                levels[0] = ui.data_mut(|data| {
+                    let id = Id::new(("mic-input", channel as u8));
+                    let (last, time) =
+                        data.get_temp_mut_or_insert_with(id, || (db, std::time::Instant::now()));
+                    *last = db.max(*last - 24. * time.elapsed().as_secs_f32());
+                    *time = std::time::Instant::now();
+                    *last
+                });
+            }
+            levels
+        })
     } else {
         app.session.analyzer.peaks()
     };
     let labels = if mic {
-        ["MIC IN", "POST FX"]
+        let input = match channel {
+            MicChannel::Stereo => "MIC IN",
+            MicChannel::Left => "MIC L",
+            MicChannel::Right => "MIC R",
+        };
+        [input, "POST FX"]
     } else {
         ["L", "R"]
     };
@@ -705,7 +732,7 @@ fn header(ui: &mut Ui, app: &mut App, s: f32) {
             FontId::proportional(12.5 * s),
             pal.muted,
         );
-        let id = Id::new(("peak", mic, i));
+        let id = Id::new(("peak", mic, channel as u8, i));
         let db = level.unwrap_or(-90.);
         let time = ui.input(|i| i.time);
         let (shown, peak, readout) = ui.data_mut(|d| {
@@ -938,7 +965,7 @@ fn settings_match(query: &str) -> Option<usize> {
     }
     let keywords = [
         "general appearance accent color colour rgb theme dark light layout standard compact level meters display segmented continuous peak hold startup run in background launch at login tray midi control fine adjustment reduce motion animation speed preview",
-        "audio playback output processing default eq input restore microphone mic device routing",
+        "audio playback output processing default eq input restore microphone mic device routing mono stereo left right",
         "profiles saved create new duplicate rename delete load",
         "bindings media player transport midi learn button system shell command play pause stop previous next reset",
         "diagnostics midi monitor event log journal controller",
@@ -1206,6 +1233,29 @@ fn profile_editor(ui: &mut Ui, app: &mut App, s: f32) {
         }
     });
 }
+fn mic_channels(ui: &mut Ui, app: &mut App, s: f32) {
+    use crate::output::MicChannel;
+    ui.add_space(12. * s);
+    ui.horizontal_wrapped(|ui| {
+        ui.label("FaderQ Mic channels");
+        ui.add_enabled_ui(!app.session.preview.active(), |ui| {
+            for (channel, label) in [
+                (MicChannel::Stereo, "Stereo"),
+                (MicChannel::Left, "Mono L → L + R"),
+                (MicChannel::Right, "Mono R → L + R"),
+            ] {
+                if ui
+                    .selectable_value(&mut app.session.mic_channel, channel, label)
+                    .changed()
+                {
+                    app.session.meters = Default::default();
+                }
+            }
+        });
+    });
+    ui.weak("For a mono microphone, choose Mono L. For a two-input interface, choose the side with your mic.");
+}
+
 fn settings(ui: &mut Ui, app: &mut App, s: f32) {
     let pal = crate::theme::palette(ui.ctx());
     let editor = ui.data(|d| d.get_temp::<Id>(Id::new("settings-editor")));
@@ -1285,6 +1335,8 @@ fn settings(ui: &mut Ui, app: &mut App, s: f32) {
                         section(ui, s, "Playback");
                         if demo {
                             ui.weak("Audio routing is unavailable in demo mode.");
+                            section(ui, s, "Microphone");
+                            mic_channels(ui, app, s);
                             return;
                         }
                         let output = app.output.as_ref().and_then(|o| o.routes.as_ref());
@@ -1330,6 +1382,7 @@ fn settings(ui: &mut Ui, app: &mut App, s: f32) {
                             "Use FaderQ Mic as the system input while Input is on.",
                             &mut app.session.prefs.default_mic,
                         );
+                        mic_channels(ui, app, s);
                         let locked = app.mic_output.is_some() || app.session.preview.active();
                         ui.add_space(12. * s);
                         ui.add_enabled_ui(!locked, |ui| {

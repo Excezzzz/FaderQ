@@ -24,7 +24,7 @@ On first launch, **Processing** starts flat. FaderQ EQ becomes the temporary sys
 
 | Screen | Controls |
 |---|---|
-| F1 · Equalizer | Drag a point to set frequency and gain. Select a point to edit Frequency, Gain and Q below the graph. Drag a slider horizontally or scroll over it. Hold Shift for fine adjustments. Click a value to type it. Scroll over a graph point to change Q. Click empty space to add a point or use + to append a band. Right-click a point to delete it. Assign a fader in the band editor. Up to 16 bands are available per EQ. |
+| F1 · Equalizer | Drag a point to set frequency and gain. Select a point to edit Frequency, Gain and Q below the graph. Drag a slider horizontally or scroll over it. Hold Shift for fine adjustments. Click a value to type it. Scroll over a graph point to change Q. Click empty space to add a point or use + to append a band. Right-click an added, unassigned point to delete it. Original points stay in place. Click the band label to disable a point without removing it. Assign a fader in the band editor. Up to 16 bands are available per EQ. |
 | F2 · Mixer | Select an app at the top of a channel, drag the fader and choose a destination under Route to. EQ routes through FaderQ EQ. Use the channel menu to restore level, pan and mute to their values before your first edit in this session or to unassign an app. |
 | F3 · Microphone | Choose the source. Test records four seconds after EQ in memory and plays it back once. Turn Input on and select FaderQ Mic in your communication or recording app. |
 | F4 · Effects | Switch between the output and microphone chains. F6 also opens this screen. |
@@ -72,6 +72,14 @@ With the window unfocused, in the tray or in Settings (except focused Diagnostic
 With a Zoom R8, move the hardware fader through the displayed target to take control after switching modes. The header reports connectivity.
 
 If EQ has no effect, check the stream count, Bypass, and the destination in Mixer. Streams on other devices can be routed to FaderQ EQ manually. After changing the default output, toggle Processing off and on. Hardware direct monitoring is outside the software signal path.
+
+## JACK playback and scrolling
+
+FaderQ recognizes direct stereo playback from PipeWire JACK clients. It inserts a temporary loopback for each supported pair, exposing a regular mixer stream. This requires the PipeWire loopback module. The bridge leaves multi-output patches and standalone JACK servers alone. A program writing directly to an ALSA hardware device is outside the PipeWire mixer.
+
+Extra strips scroll horizontally with the wheel, trackpad or draggable bar. Master stays fixed. Hold Alt while scrolling over a fader to adjust its gain when the bank overflows.
+
+Under **Settings → Audio → FaderQ Mic channels**, select **Mono L → L + R** or **Mono R → L + R** to hear a single input on both sides. **Stereo** preserves both inputs. The setting is saved in each profile.
 
 ## MIDI Learn
 

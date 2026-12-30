@@ -1,4 +1,4 @@
-# FaderQ 1.0
+# FaderQ 1.0.1
 
 A native desktop mixer for controlling individual apps, with optional MIDI hardware. Linux also includes parametric EQ, per-route effects, microphone processing and live metering.
 
@@ -10,12 +10,13 @@ A native desktop mixer for controlling individual apps, with optional MIDI hardw
 - **Windows x64** — run the unsigned `-setup.exe` installer. It installs for your account and adds a Start menu shortcut. The ZIP is the portable alternative.
 - Linux tarball, corresponding source and individual SHA-256 files are included.
 
-## What changed
+## What changed on Linux
 
-- Start with eight app strips and add up to 64. Master stays separate. Extra strips work with the mouse or a learned MIDI control.
-- Select an input and use MIDI Learn to assign faders, balance knobs, relative encoders, mute and media buttons. Mappings are stored locally per input.
-- On Linux, click empty EQ space to add a band, right-click a point to delete it or press + to append. Assign a fader in the selected band's editor. Each EQ supports up to 16 bands.
-- Linux preset changes update the running DSP without rebuilding the filter. Bypass and processing transitions use a short crossfade.
+- Direct stereo JACK applications running through PipeWire can now appear in Mixer with volume, balance and mute. This includes Minecraft using OpenAL through JACK. No launcher changes are required.
+- The bridge handles one direct left/right pair to a single sink. It leaves complex patches, standalone JACK servers and applications that bypass PipeWire alone. Close FaderQ normally to release its routes.
+- Added microphone channel selection under Settings → Audio. Send the left or right input to both channels for a centered voice.
+- Scroll horizontally across EQ and mixer strips with the wheel, trackpad or scroll handle. Master stays fixed. Use Alt + wheel for level changes when the bank overflows.
+- Original EQ points and hardware-bound points are protected from deletion. Click the graph to insert by frequency, or press + to append.
 
 ## Verification and limits
 
@@ -23,7 +24,7 @@ A native desktop mixer for controlling individual apps, with optional MIDI hardw
 
 **Package tests** · Installation and removal in Arch, Ubuntu 24.04, Fedora 45 and openSUSE Tumbleweed environments. RPM checks cover package dependencies and program files. Windows builds and setup, upgrade and removal are checked on GitHub Actions. Windows Setup and the RPM are unsigned.
 
-**Experimental MIDI** · Zoom R16/R24, Korg nanoKONTROL2, AKAI MIDImix, Behringer X-Touch, X-Touch Mini and BCF2000, Novation Launch Control XL Mk1/Mk2, PreSonus FaderPort v2 and Mackie Control Universal. These layouts use synthetic fixtures. See [controller modes and limitations](https://github.com/Excezzzz/FaderQ/blob/v1.0.0/docs/DEVICES.md). No motor or LED feedback.
+**Experimental MIDI** · Zoom R16/R24, Korg nanoKONTROL2, AKAI MIDImix, Behringer X-Touch, X-Touch Mini and BCF2000, Novation Launch Control XL Mk1/Mk2, PreSonus FaderPort v2 and Mackie Control Universal. These layouts use synthetic fixtures. See [controller modes and limitations](https://github.com/Excezzzz/FaderQ/blob/v1.0.1/docs/DEVICES.md). No motor or LED feedback.
 
 **Windows** · Core Audio sessions, Master, microphone endpoint, MIDI Learn and tray. No virtual devices, microphone cleanup or playback EQ on Windows. The installer and unit tests are checked separately from physical audio and MIDI hardware. Real Windows audio routing has not been verified.
 
