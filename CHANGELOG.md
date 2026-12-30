@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.5
+
+- Click the bell to see the full history on the right. Remove one entry or clear the list.
+- Right-click the bell for notification actions and available updates. Opening the menu keeps history intact.
+- Dark mode uses near-black cards with amber warnings and red errors. Pop-ups fade after five seconds. Dismissing a pop-up leaves it in history.
+- Clearing history keeps available updates accessible in Settings and the bell menu.
+
 ## 1.0.4
 
 - Separate notification cards use gray for information, orange for warnings and red for errors.

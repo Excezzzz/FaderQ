@@ -510,9 +510,7 @@ fn sidebar(ctx: &Context, app: &mut App, s: f32, width: f32) {
                 );
             }
             let bell = item(ui, 13, bottom - 179.);
-            if bell.clicked() {
-                app.session.notices.toggle();
-            }
+            app.session.notices.handle_bell(&bell);
             let title = tr("Notifications", "Уведомления");
             paint(
                 &bell,
@@ -521,7 +519,6 @@ fn sidebar(ctx: &Context, app: &mut App, s: f32, width: f32) {
                 title,
                 app.session.notices.is_open(),
             );
-            bell.on_hover_text(title);
             app.session.notices.badge(&p, at(35., bottom - 186.), s);
             if width > 205.
                 && let Some(version) = app.session.notices.version()

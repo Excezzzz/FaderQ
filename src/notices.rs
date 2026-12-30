@@ -39,9 +39,9 @@ struct Ink {
 impl Kind {
     fn ink(self, light: bool) -> Ink {
         let [fill, edge, text, icon] = match (light, self) {
-            (false, Self::Warning) => [0x382515, 0x68401c, 0xffdbb4, 0xffaa52],
-            (false, Self::Error) => [0x39191d, 0x712b33, 0xffd5d7, 0xff747f],
-            (false, _) => [0x222225, 0x39393e, 0xeeeeef, 0xbdbdc4],
+            (false, Self::Warning) => [0x190f04, 0x58340f, 0xffe6ca, 0xffaa52],
+            (false, Self::Error) => [0x1a0709, 0x5c1f26, 0xffdfe1, 0xff747f],
+            (false, _) => [0x060606, 0x303030, 0xf2f2f2, 0xa8a8a8],
             (true, Self::Warning) => [0xffefdc, 0xf2c890, 0x723504, 0xa54a00],
             (true, Self::Error) => [0xffe6e8, 0xf1b7bd, 0x871924, 0xb52231],
             (true, _) => [0xeeeeef, 0xd7d7da, 0x222225, 0x595961],
@@ -114,25 +114,28 @@ fn action(ui: &mut Ui, label: &str, s: f32, primary: bool) -> bool {
     );
     let base = if primary { pal.accent } else { pal.fg };
     let amount = if hit.is_pointer_button_down_on() {
-        0.26
+        0.16
     } else {
-        0.08 + 0.08 * hover
+        0.08 * hover
     };
-    ui.painter().rect_filled(r, 5., base.gamma_multiply(amount));
-    if primary || hit.has_focus() {
-        ui.painter().rect_stroke(
-            r,
-            5.,
-            Stroke::new(1_f32, base.gamma_multiply(0.42 + hover * 0.4)),
-            StrokeKind::Inside,
-        );
-    }
+    let edge = if primary || hit.has_focus() {
+        base.gamma_multiply(0.7 + hover * 0.3)
+    } else {
+        theme::blend(pal.line, pal.muted, 0.45 * hover)
+    };
+    ui.painter().rect(
+        r,
+        5.,
+        theme::blend(pal.bg, base, amount),
+        Stroke::new(1_f32, edge),
+        StrokeKind::Inside,
+    );
     ui.painter()
         .galley_with_override_text_color(r.center() - text.size() * 0.5, text, base);
     hit.clicked()
 }
 
-fn update_card(ui: &mut Ui, version: &str, ink: Ink, busy: bool) -> bool {
+fn update_card(ui: &mut Ui, version: &str, ink: Ink, busy: bool, remove: &mut bool) -> bool {
     let mut clicked = false;
     ui.horizontal_wrapped(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(19., 34.), Sense::hover());
@@ -151,6 +154,8 @@ fn update_card(ui: &mut Ui, version: &str, ink: Ink, busy: bool) -> bool {
             );
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(16., 28.), Sense::hover());
+            *remove = dismiss(ui, r.center(), ink);
             if busy {
                 ui.spinner();
             } else {
@@ -162,13 +167,12 @@ fn update_card(ui: &mut Ui, version: &str, ink: Ink, busy: bool) -> bool {
 }
 
 fn message(ui: &mut Ui, entry: &Entry, ink: Ink, compact: bool) -> bool {
-    let mut close = false;
     let width = ui.available_width();
     let mut job = text::LayoutJob::simple(
         entry.text.clone(),
         FontId::proportional(13.),
         ink.text,
-        width - if compact { 50. } else { 25. },
+        width - 50.,
     );
     if compact {
         job.wrap.max_rows = 4;
@@ -182,22 +186,22 @@ fn message(ui: &mut Ui, entry: &Entry, ink: Ink, compact: bool) -> bool {
         galley,
         ink.text,
     );
-    if compact {
-        let c = r.right_center() - vec2(7., 0.);
-        let resp = ui
-            .interact(
-                Rect::from_center_size(c, Vec2::splat(22.)),
-                ui.id().with("close"),
-                Sense::click(),
-            )
-            .on_hover_cursor(CursorIcon::PointingHand);
-        let pen = Stroke::new(1.25_f32, if resp.hovered() { ink.text } else { ink.icon });
-        for v in [vec2(4., 4.), vec2(4., -4.)] {
-            ui.painter().line_segment([c - v, c + v], pen);
-        }
-        close = resp.clicked();
+    dismiss(ui, r.right_center() - vec2(7., 0.), ink)
+}
+
+fn dismiss(ui: &mut Ui, c: Pos2, ink: Ink) -> bool {
+    let resp = ui
+        .interact(
+            Rect::from_center_size(c, Vec2::splat(22.)),
+            ui.id().with("close"),
+            Sense::click(),
+        )
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let pen = Stroke::new(1.25_f32, if resp.hovered() { ink.text } else { ink.icon });
+    for v in [vec2(4., 4.), vec2(4., -4.)] {
+        ui.painter().line_segment([c - v, c + v], pen);
     }
-    close
+    resp.clicked()
 }
 
 struct Entry {
@@ -420,7 +424,67 @@ impl Center {
             },
         }
     }
-    pub fn toggle(&mut self) {
+    fn clear_history(&mut self) {
+        self.history.clear();
+        self.active.clear();
+        self.unread = false;
+        // Keep the open list visible on the same click outside its bounds.
+        self.just_opened = self.open;
+    }
+    pub fn handle_bell(&mut self, response: &Response) {
+        if response.clicked() {
+            self.toggle();
+        }
+        let pal = theme::palette(&response.ctx);
+        let frame = Frame::new()
+            .fill(pal.bg)
+            .stroke(Stroke::new(1_f32, pal.line))
+            .inner_margin(5)
+            .corner_radius(7);
+        Popup::context_menu(response)
+            .frame(frame)
+            .width(174.)
+            .show(|ui| {
+                ui.set_width(174.);
+                ui.spacing_mut().item_spacing.y = 2.;
+                let item = |ui: &mut Ui, label: &str| {
+                    ui.add_sized(
+                        [174., 29.],
+                        Button::new(RichText::new(label).size(13.).color(pal.fg))
+                            .frame_when_inactive(false),
+                    )
+                    .clicked()
+                };
+                if item(ui, t("Show all", "Показать все")) {
+                    if !self.open {
+                        self.toggle();
+                    }
+                    self.just_opened = true;
+                    ui.close();
+                }
+                if self.release.is_some()
+                    && self.work.is_none()
+                    && item(ui, t("Update FaderQ", "Обновить FaderQ"))
+                {
+                    self.install_prompt();
+                    ui.close();
+                }
+                if ui
+                    .add_enabled_ui(!self.history.is_empty(), |ui| {
+                        item(ui, t("Clear all", "Очистить все"))
+                    })
+                    .inner
+                {
+                    self.clear_history();
+                    ui.close();
+                }
+            });
+        response.clone().on_hover_text(t(
+            "Notifications · Right-click for options",
+            "Уведомления · ПКМ для меню",
+        ));
+    }
+    fn toggle(&mut self) {
         self.open = !self.open;
         self.just_opened = self.open;
         self.unread = false;
@@ -445,12 +509,7 @@ impl Center {
             theme::palette(ui.ctx()).fg,
         );
         self.badge(ui.painter(), r.center() + vec2(7., -7.), 1.);
-        if resp
-            .on_hover_text(t("Notifications", "Уведомления"))
-            .clicked()
-        {
-            self.toggle()
-        }
+        self.handle_bell(&resp);
     }
     #[cfg(windows)]
     pub fn settings(&mut self, ui: &mut Ui) {
@@ -520,7 +579,6 @@ impl Center {
             return;
         }
         let mut bottom = 14.;
-        let mut install = false;
         let mut closed = None;
         for at in &self.active {
             let Some(entry) = self.history.iter().find(|e| e.at == *at) else {
@@ -549,11 +607,7 @@ impl Center {
                     ui.set_opacity(fade);
                     frame.show(ui, |ui| {
                         ui.set_width(width);
-                        if entry.kind == Kind::Update {
-                            if let Some(r) = &self.release {
-                                install |= update_card(ui, &r.version, ink, self.work.is_some());
-                            }
-                        } else if message(ui, entry, ink, true) {
+                        if message(ui, entry, ink, true) {
                             closed = Some(*at);
                         }
                     });
@@ -562,9 +616,6 @@ impl Center {
         }
         if let Some(at) = closed {
             self.active.retain(|a| *a != at);
-        }
-        if install {
-            self.install_prompt();
         }
     }
     pub fn show(&mut self, ctx: &Context) -> bool {
@@ -576,7 +627,13 @@ impl Center {
         if self.pending_update && self.prompt.is_none() && ctx.input(|i| i.focused) {
             self.pending_update = false;
             if let Some(r) = &self.release {
-                self.push(format!("FaderQ {}", r.version), Kind::Update);
+                let text = format!(
+                    "{} FaderQ {}",
+                    t("New version available:", "Доступна новая версия"),
+                    r.version
+                );
+                self.history.retain(|e| e.kind != Kind::Update);
+                self.push(text, Kind::Update);
             }
         }
         let light = !ctx.style().visuals.dark_mode;
@@ -588,8 +645,14 @@ impl Center {
         let mut close = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         let mut yes = false;
         let mut install = false;
-        let mut clear = false;
         let history = self.open;
+        let mut clear = false;
+        let mut removed = None;
+        let update = self
+            .history
+            .iter()
+            .find(|e| e.kind == Kind::Update)
+            .zip(self.release.as_ref());
         let w = (ctx.screen_rect().width() - 64.).clamp(180., if history { 328. } else { 284. });
         let h = (ctx.screen_rect().height() - 162.).clamp(90., 360.);
         let panel = Area::new(Id::new(("notice-center", history)))
@@ -636,18 +699,24 @@ impl Center {
                                 .color(pal.fg),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            close |= action(ui, t("Close", "Закрыть"), 0.93, false);
-                            if self.history.iter().any(|e| e.kind != Kind::Update) {
-                                clear = action(ui, t("Clear", "Очистить"), 0.93, false);
+                            let (r, _) = ui.allocate_exact_size(vec2(16., 28.), Sense::hover());
+                            close |= dismiss(ui, r.center(), Kind::Info.ink(light));
+                            if !self.history.is_empty() {
+                                clear = action(ui, t("Clear all", "Очистить все"), 0.93, false);
                             }
                         });
                     });
                 });
-                if let Some(r) = &self.release {
+                if let Some((entry, r)) = update {
                     let (frame, ink) = card(Kind::Update, light);
                     frame.show(ui, |ui| {
                         ui.set_width(w);
-                        install = update_card(ui, &r.version, ink, self.work.is_some());
+                        let mut remove = false;
+                        install =
+                            update_card(ui, &r.version, ink, self.work.is_some(), &mut remove);
+                        if remove {
+                            removed = Some(entry.at);
+                        }
                     });
                 }
                 let mut entries = self
@@ -656,7 +725,7 @@ impl Center {
                     .filter(|e| e.kind != Kind::Update)
                     .peekable();
                 if entries.peek().is_none() {
-                    if self.release.is_none() {
+                    if update.is_none() {
                         header.show(ui, |ui| {
                             ui.set_width(w);
                             ui.weak(t("No notifications", "Нет уведомлений"));
@@ -668,7 +737,9 @@ impl Center {
                             let (frame, ink) = card(e.kind, light);
                             frame.show(ui, |ui| {
                                 ui.set_width(w);
-                                message(ui, e, ink, false);
+                                if message(ui, e, ink, false) {
+                                    removed = Some(e.at);
+                                }
                             });
                         }
                     });
@@ -678,7 +749,9 @@ impl Center {
             close = true;
         }
         if clear {
-            self.history.clear();
+            self.clear_history();
+        } else if let Some(at) = removed {
+            self.history.retain(|e| e.at != at);
         }
         if close {
             self.open = false;
@@ -758,6 +831,20 @@ mod tests {
         assert!(c.prompt.is_some() && !c.open && c.active.is_empty());
         c.toggle();
         assert!(c.prompt.is_none());
+    }
+    #[test]
+    fn clearing_history_dismisses_toasts_and_preserves_pending_actions() {
+        let mut c = Center::default();
+        c.track("eq", "failed", true);
+        c.pending_update = true;
+        c.clear_history();
+        assert!(c.history.is_empty() && c.active.is_empty() && !c.unread);
+        assert!(c.pending_update);
+        c.track("eq", "failed", true);
+        assert!(c.history.is_empty());
+        c.confirm("continue?".into(), Action::Install);
+        c.clear_history();
+        assert!(c.prompt.is_some());
     }
     #[test]
     fn update_survives_a_burst_of_status_messages() {
