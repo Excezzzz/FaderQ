@@ -42,7 +42,7 @@ jobs:
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if [[ $GITHUB_EVENT_NAME == push && $GITHUB_REF == refs/tags/v* && $DELETED != true ]]; then
-            [[ $CREATED == true && $version == *-* && $GITHUB_REF == "refs/tags/v$version" ]]
+            [[ $CREATED == true && $version != *-* && $GITHUB_REF == "refs/tags/v$version" ]]
             [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
             grep -q '[^[:space:]]' docs/NOTES.md
             # A lightweight ref points directly to a commit. Require an annotated
@@ -56,13 +56,13 @@ jobs:
             echo "tag_object=$object" >> "$GITHUB_OUTPUT"
           elif [[ -n $REQUEST ]]; then
             [[ $GITHUB_EVENT_NAME == workflow_dispatch && $GITHUB_REF == "refs/heads/$DEFAULT_BRANCH" ]]
-            [[ $version == *-* && $REQUEST == "publish v$version" ]]
+            [[ $version != *-* && $REQUEST == "publish v$version" ]]
           fi
       - name: Native dependencies and Rust tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config autoconf automake \
-            libtool curl ca-certificates libasound2-dev libpulse-dev libpipewire-0.3-dev \
+            rpm libtool curl ca-certificates libasound2-dev libpulse-dev libpipewire-0.3-dev \
             libspa-0.2-dev desktop-file-utils dpkg python3
           rustup update stable --no-self-update
           rustup default stable
@@ -91,6 +91,7 @@ jobs:
           scripts/package-native.sh deb
           scripts/package-source.sh
           scripts/package-linux.sh
+          scripts/package-rpm.sh
           cd target/dist
           deb="faderq_${VERSION}_amd64.deb"
           name="FaderQ-$VERSION-linux-x86_64"
@@ -128,6 +129,7 @@ jobs:
         with:
           name: linux-ubuntu-amd64
           path: |
+            target/dist/*.rpm
             target/dist/*.deb
             target/dist/*.tar.gz
             target/dist/*.sha256
@@ -290,7 +292,7 @@ jobs:
             if ((Get-Content $path) -ne 'keep') { throw "Uninstall changed $path" }
           }
 
-  prerelease:
+  release:
     needs: [ubuntu, arch, windows, windows-msvc, windows-setup]
     if: >-
       github.run_attempt == 1 && (
@@ -305,7 +307,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
-    concurrency: prerelease-${{ needs.ubuntu.outputs.version }}
+    concurrency: release-${{ needs.ubuntu.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -315,7 +317,7 @@ jobs:
         with:
           merge-multiple: true
           path: ${{ runner.temp }}/dist
-      - name: Verify the exact assets and publish a new prerelease
+      - name: Verify the exact assets and publish a new release
         working-directory: ${{ runner.temp }}/dist
         env:
           GH_TOKEN: ${{ github.token }}
@@ -325,9 +327,10 @@ jobs:
           REQUEST: ${{ inputs.publish }}
         run: |
           tag="v$VERSION"
-          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$ && $PKGREL =~ ^[0-9]+$ ]]
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $PKGREL =~ ^[0-9]+$ ]]
           assets=()
           for file in "FaderQ-$VERSION-source.tar.gz" \
+                      "faderq-$VERSION-1.x86_64.rpm" \
                       "faderq_${VERSION}_amd64.deb" \
                       "FaderQ-$VERSION-linux-x86_64.tar.gz" \
                       "FaderQ-$VERSION-windows-x86_64.zip" \
@@ -352,7 +355,7 @@ jobs:
               echo "Tag $tag already exists" >&2
               exit 1
             fi
-            options=(--target "$GITHUB_SHA" --generate-notes)
+            options=(--target "$GITHUB_SHA" --notes-file "$GITHUB_WORKSPACE/docs/NOTES.md")
           fi
           gh release create "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
-            --prerelease --latest=false --title "FaderQ $tag" "${options[@]}"
+            --latest --title "FaderQ $tag" "${options[@]}"

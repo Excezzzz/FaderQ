@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0
+
+First stable release. Added a shared x86-64 RPM for Fedora and openSUSE Tumbleweed alongside Arch, Ubuntu, Linux portable and Windows packages. See [platform features and test coverage](docs/NOTES.md).
+
 ## 0.1.0-alpha.15
 
 - Added per-input MIDI Learn, six experimental controller layouts and up to 64 app strips.

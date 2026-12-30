@@ -6,13 +6,13 @@ FaderQ was built for the **Zoom R8 on EndeavourOS Linux** with PipeWire. Control
 
 [Quick start](docs/QUICKSTART.md) · [Effects guide](docs/QUICKSTART.md#voice-and-output-effects) · [Changelog](CHANGELOG.md) · [Build and test](CONTRIBUTING.md)
 
-**[Windows preview](docs/WINDOWS.md)** · Native Core Audio mixer with per-app controls, MIDI and a system tray. EQ, effects and virtual devices currently require Linux.
+**[Windows x64](docs/WINDOWS.md)** · Native Core Audio mixer with per-app controls, MIDI and a system tray. EQ, effects and virtual devices currently require Linux.
 
-[Download the preview](https://github.com/Excezzzz/FaderQ/releases) · [Tested platforms and controller modes](docs/NOTES.md)
+[Download FaderQ 1.0](https://github.com/Excezzzz/FaderQ/releases) · [Tested platforms and controller modes](docs/NOTES.md)
 
 ## Try it on Linux
 
-**Alpha · Linux x86_64**. FaderQ requires PipeWire, WirePlumber and pipewire-pulse. The available package formats are Arch Linux, Ubuntu 24.04 and a portable Linux archive. See [installation and removal](docs/QUICKSTART.md#install-or-remove) for package commands.
+**Linux x86_64**. FaderQ requires PipeWire, WirePlumber and pipewire-pulse. The available package formats are Arch Linux, Ubuntu 24.04, Fedora/openSUSE RPM and a portable Linux archive. See [installation and removal](docs/QUICKSTART.md#install-or-remove) for package commands.
 
 To try the interface without opening MIDI ports or changing audio routes, run `faderq --demo`. For live processing without a controller, run `faderq --no-midi`.
 

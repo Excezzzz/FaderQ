@@ -1,6 +1,6 @@
 # FaderQ
 
-Native Windows x86-64 mixer by Maltronic. This preview uses Windows Core Audio for app sessions, the default output and the default microphone. It does not include the Linux PipeWire effects or virtual devices.
+Native Windows x86-64 mixer by Maltronic. FaderQ uses Windows Core Audio for app sessions, the default output and the default microphone. It does not include the Linux PipeWire effects or virtual devices.
 
 ## Install
 

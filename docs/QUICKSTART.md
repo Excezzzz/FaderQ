@@ -1,6 +1,6 @@
 # FaderQ
 
-Linux x86_64 preview. Extract the archive to a permanent directory and run `./faderq`. The app uses ALSA, libpulse, PipeWire, WirePlumber and pipewire-pulse. The app loads the PipeWire filter-chain module directly. Media controls use playerctl. The Arch build requires RNNoise 0.2. Noto Sans is recommended.
+Linux x86_64. Extract the archive to a permanent directory and run `./faderq`. The app uses ALSA, libpulse, PipeWire, WirePlumber and pipewire-pulse. The app loads the PipeWire filter-chain module directly. Media controls use playerctl. The Arch build requires RNNoise 0.2. Noto Sans is recommended.
 
 ## License and source
 
@@ -10,11 +10,11 @@ FaderQ is licensed under GNU AGPL version 3 only (AGPL-3.0-only). The [project r
 
 For a single-user installation from source on Arch, run `cargo build --release --locked` and `scripts/install-user.sh`. This installs the executable under `~/.local/bin`, the menu entry and icon. Use `scripts/install-user.sh remove` to quit, remove the startup entry and uninstall these files. Profiles remain available unless purged explicitly.
 
-Install the matching Linux x86_64 package from its download directory. Use `sudo pacman -U ./faderq-*.pkg.tar.zst` on Arch or EndeavourOS and `sudo apt install ./faderq_*_amd64.deb` on Ubuntu 24.04. Keep one package version in that directory. Launch FaderQ from the desktop menu. No system audio configuration files are installed.
+Install the matching Linux x86_64 package from its download directory. Use `sudo pacman -U ./faderq-*.pkg.tar.zst` on Arch or EndeavourOS and `sudo apt install ./faderq_*_amd64.deb` on Ubuntu 24.04. On Fedora or openSUSE open the x86_64 RPM with the system software center, or use `sudo dnf install ./faderq-*.rpm` or `sudo zypper install ./faderq-*.rpm`. Keep one package version in that directory. Launch FaderQ from the desktop menu. No system audio configuration files are installed.
 
 Closing the window keeps the engine, MIDI control and any active microphone running by default. Click the tray icon or launch again to reopen it. Right-click the tray icon to open Equalizer, Mixer, Microphone, Effects or Settings. Turn off **Run in background** under Settings → General to quit on close. To stop everything, choose **Quit** in the tray menu, press Ctrl+Q or run `faderq --quit`. The app attempts to restore the previous routes, channel volumes and mute states when switching profiles or quitting. It skips disconnected streams and values changed by another program. Forced termination or a disconnected audio server can prevent restoration.
 
-For a full reset, open Settings → Profiles → Clear local data and confirm Delete data and quit. Otherwise turn off Launch at login and quit before package removal. To erase saved profiles, imported legacy files and the startup entry, run `faderq --purge-user-data` after quitting, as the same user. This permanently deletes your settings. Remove the package with `sudo pacman -R faderq` or `sudo apt remove faderq`. Package managers leave personal data intact.
+For a full reset, open Settings → Profiles → Clear local data and confirm Delete data and quit. Otherwise turn off Launch at login and quit before package removal. To erase saved profiles, imported legacy files and the startup entry, run `faderq --purge-user-data` after quitting, as the same user. This permanently deletes your settings. Remove the package with `sudo pacman -R faderq` , `sudo apt remove faderq`, `sudo dnf remove faderq` or `sudo zypper remove faderq`. Package managers leave personal data intact.
 
 ## Start here
 
