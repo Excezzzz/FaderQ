@@ -1,4 +1,4 @@
-# FaderQ 1.0.1
+# FaderQ 1.0.2
 
 A native desktop mixer for controlling individual apps, with optional MIDI hardware. Linux also includes parametric EQ, per-route effects, microphone processing and live metering.
 
@@ -10,13 +10,16 @@ A native desktop mixer for controlling individual apps, with optional MIDI hardw
 - **Windows x64** — run the unsigned `-setup.exe` installer. It installs for your account and adds a Start menu shortcut. The ZIP is the portable alternative.
 - Linux tarball, corresponding source and individual SHA-256 files are included.
 
-## What changed on Linux
+## What changed
 
-- Direct stereo JACK applications running through PipeWire can now appear in Mixer with volume, balance and mute. This includes Minecraft using OpenAL through JACK. No launcher changes are required.
-- The bridge handles one direct left/right pair to a single sink. It leaves complex patches, standalone JACK servers and applications that bypass PipeWire alone. Close FaderQ normally to release its routes.
-- Added microphone channel selection under Settings → Audio. Send the left or right input to both channels for a centered voice.
-- Scroll horizontally across EQ and mixer strips with the wheel, trackpad or scroll handle. Master stays fixed. Use Alt + wheel for level changes when the bank overflows.
-- Original EQ points and hardware-bound points are protected from deletion. Click the graph to insert by frequency, or press + to append.
+- Switch between English and Russian in Settings. The choice is saved independently of audio profiles.
+- View recent events from the bell. Neutral, warning and error cards fade out after five seconds. Destructive actions require confirmation.
+- Check for stable GitHub releases at startup or manually in Settings. Downloads start after confirmation and are checked against GitHub asset size and SHA-256 metadata.
+- On Linux, direct stereo PipeWire JACK streams now use 20 ms ramps for gain, pan and mute. This was measured on a synthetic test signal at 48 kHz. Standalone JACK and complex patchbay graphs remain outside the bridge.
+
+## Upgrading from 1.0.1
+
+The original public 1.0.1 binaries predate the updater. Install 1.0.2 using the matching package above. Development builds with the updater can check in Settings. The Linux user installation replaces the executable and requires a restart. Distribution packages require a supported graphical installer. Windows Setup asks you to quit FaderQ. Portable builds require manual installation.
 
 ## Verification and limits
 
@@ -24,7 +27,7 @@ A native desktop mixer for controlling individual apps, with optional MIDI hardw
 
 **Package tests** · Installation and removal in Arch, Ubuntu 24.04, Fedora 45 and openSUSE Tumbleweed environments. RPM checks cover package dependencies and program files. Windows builds and setup, upgrade and removal are checked on GitHub Actions. Windows Setup and the RPM are unsigned.
 
-**Experimental MIDI** · Zoom R16/R24, Korg nanoKONTROL2, AKAI MIDImix, Behringer X-Touch, X-Touch Mini and BCF2000, Novation Launch Control XL Mk1/Mk2, PreSonus FaderPort v2 and Mackie Control Universal. These layouts use synthetic fixtures. See [controller modes and limitations](https://github.com/Excezzzz/FaderQ/blob/v1.0.1/docs/DEVICES.md). No motor or LED feedback.
+**Experimental MIDI** · Zoom R16/R24, Korg nanoKONTROL2, AKAI MIDImix, Behringer X-Touch, X-Touch Mini and BCF2000, Novation Launch Control XL Mk1/Mk2, PreSonus FaderPort v2 and Mackie Control Universal. These layouts use synthetic fixtures. See [controller modes and limitations](https://github.com/Excezzzz/FaderQ/blob/v1.0.2/docs/DEVICES.md). No motor or LED feedback.
 
 **Windows** · Core Audio sessions, Master, microphone endpoint, MIDI Learn and tray. No virtual devices, microphone cleanup or playback EQ on Windows. The installer and unit tests are checked separately from physical audio and MIDI hardware. Real Windows audio routing has not been verified.
 

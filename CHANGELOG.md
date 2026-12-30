@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.2
 
 - Added English and Russian UI, a notification history, and bottom-right confirmations.
 - Check GitHub for stable releases on startup and verify downloads before installation.
