@@ -276,12 +276,13 @@ impl App {
                     let ch = &self.mix.strips[i];
                     let is_master = i == master;
                     if !ch.ids.is_empty()
-                        && live.aux.caught(
-                            2000 + i,
-                            &ch.key,
-                            scale::position(ch.level, is_master),
-                            v,
-                        )
+                        && (self.session.unfocused
+                            || live.aux.caught(
+                                2000 + i,
+                                &ch.key,
+                                scale::position(ch.level, is_master),
+                                v,
+                            ))
                     {
                         self.mix
                             .volume(i, scale::level(v, is_master), Some(ch.level), false);
@@ -416,7 +417,8 @@ impl App {
                         && before[i] != v
                         && let Some(t) = eq::position(v)
                         && let Some(ch) = self.mix.strips.get(dest)
-                        && (ch.picked
+                        && (self.session.unfocused
+                            || ch.picked
                             || eq::crossed(
                                 scale::position(ch.level, master),
                                 eq::position(before[i]),

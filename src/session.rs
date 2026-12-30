@@ -603,6 +603,54 @@ mod tests {
     }
 
     #[test]
+    fn background_faders_take_over_immediately_and_profile_survives_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app();
+        app.session.db = Some(open_db(dir.path(), Snapshot::from_app(&app)).unwrap());
+        app.mix.demo();
+        app.switch(Mode::Mix);
+        let master = app.mix.channel_count();
+        let initial = [app.mix.strips[0].level, app.mix.strips[master].level];
+        for status in [0xe0, 0xe8] {
+            app.receive(&[status, 0, 4]);
+        }
+        assert_eq!(
+            [app.mix.strips[0].level, app.mix.strips[master].level],
+            initial
+        );
+        app.focused(false);
+        for status in [0xe0, 0xe8] {
+            app.receive(&[status, 0, 8]);
+        }
+        let position = 1024. / 16383.;
+        let level = crate::scale::level(position, false);
+        assert_eq!(app.mix.strips[0].level, level);
+        assert_eq!(
+            app.mix.strips[master].level,
+            crate::scale::level(position, true)
+        );
+        app.focused(true);
+        // An external level change leaves the hardware below the target.
+        app.mix.strips[0].level = 0.75;
+        app.receive(&[0xe0, 0, 10]);
+        app.receive(&[0xe0, 0, 12]);
+        assert_eq!(app.mix.strips[0].level, 0.75);
+        app.focused(false);
+        app.mix.pan(0, 0.3);
+        app.mix.mute(0);
+        app.mix.set_auto(0, false);
+        app.save_session(true);
+        assert!(app.error.is_empty());
+        drop(app);
+        let mut loaded = test_app();
+        loaded.session.db = Some(open_db(dir.path(), Snapshot::from_app(&loaded)).unwrap());
+        loaded.activate("Default", true).unwrap();
+        assert_eq!(loaded.mix.state.levels["Browser"], level);
+        assert_eq!(loaded.mix.state.pans["Browser"], 0.3);
+        assert!(loaded.mix.state.mutes["Browser"]);
+        assert!(!loaded.mix.is_auto(0));
+    }
+    #[test]
     fn migrate_v1_and_recall_custom_after_reopening() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = test_app();

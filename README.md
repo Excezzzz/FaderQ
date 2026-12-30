@@ -8,7 +8,7 @@ FaderQ was built for the **Zoom R8 on EndeavourOS Linux** with PipeWire. Control
 
 **[Windows x64](docs/WINDOWS.md)** · Native Core Audio mixer with per-app controls, MIDI and a system tray. EQ, effects and virtual devices currently require Linux.
 
-[Download FaderQ 1.0.7](https://github.com/Excezzzz/FaderQ/releases) · [Tested platforms and controller modes](docs/NOTES.md)
+[Download FaderQ 1.0.8](https://github.com/Excezzzz/FaderQ/releases) · [Tested platforms and controller modes](docs/NOTES.md)
 
 ## Screenshots
 
@@ -40,7 +40,7 @@ To try the interface without opening MIDI ports or changing audio routes, run `f
 
 **Lock an app to a strip** with the padlock beside its channel number. A locked strip stays reserved when the app closes. Unlock it before changing the assignment. On Linux, locks belong to the current profile. Windows stores them in local settings. FaderQ prefers an exact app identity and only follows a versioned name or supported update path when there is a single match. On Linux, streams reporting the same application ID share a strip.
 
-**With a Zoom R8**, move a physical fader through its saved level to take control without a jump. In the background the faders control app volumes. A manually pinned channel stays reserved even when the app closes.
+**MIDI faders** use pickup while the window has focus. When FaderQ loses focus or runs in the tray, moving a fader immediately sets the corresponding app or Master volume to its physical position. A high fader can cause a sudden increase. Pan controls keep their normal behavior. A manually pinned channel stays reserved even when the app closes.
 
 ## Current limits
 

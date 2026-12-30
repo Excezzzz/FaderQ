@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.8
+
+- App and Master volume faders respond immediately while FaderQ is unfocused or in the tray. This includes MIDI Learn volume assignments. Check physical fader positions before moving them, especially at high levels.
+- The focused window keeps pickup. Pan controls are unchanged.
+
 ## 1.0.7
 
 - Use the padlock beside a channel number to reserve the strip for an app. Unlock it before reassigning it. Locked strips stay reserved while the app is offline.

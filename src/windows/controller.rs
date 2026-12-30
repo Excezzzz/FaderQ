@@ -81,6 +81,14 @@ impl Strip {
             };
         }
     }
+    fn receive(&mut self, ch: &Channel, key: Key, action: Action, background: bool) {
+        if background && let Action::Volume(_, value) = action {
+            self.fader = Pickup::default();
+            self.volume.set(value);
+            return;
+        }
+        self.apply(ch, key, action);
+    }
     fn apply(&mut self, ch: &Channel, key: Key, action: Action) {
         match action {
             Action::Volume(_, v) if self.fader.accept(key, v, self.volume.current(ch.volume)) => {
@@ -303,6 +311,7 @@ impl Controller {
         ctx: &eframe::egui::Context,
         notices: &mut Center,
     ) {
+        let background = ctx.input(|i| !i.focused || i.viewport().minimized == Some(true));
         self.assign(s, locks);
         if !enabled {
             self.learn.disconnected();
@@ -401,10 +410,10 @@ impl Controller {
                     && let Some(id) = &slot.id
                     && let Some(ch) = s.channels.iter().find(|ch| &ch.id == id)
                 {
-                    slot.apply(ch, key, action);
+                    slot.receive(ch, key, action, background);
                 }
             } else if let Some(ch) = &s.master {
-                self.master.apply(ch, key, action);
+                self.master.receive(ch, key, action, background);
             }
         }
         for strip in self
@@ -550,6 +559,25 @@ fn app_nine_never_takes_master() {
     c.assign(&s, &Locks::new());
     assert_eq!(c.channel(&s, 0).unwrap().id, "0");
     assert_eq!(c.master.id.as_deref(), Some("master"));
+}
+
+#[test]
+fn only_background_volume_skips_pickup() {
+    let ch = Channel {
+        volume: 0.8,
+        pan: Some(0.),
+        ..Default::default()
+    };
+    let mut slot = Strip::default();
+    let key = Key::Bend(0);
+    slot.receive(&ch, key, Action::Volume(None, 0.2), false);
+    assert_eq!(slot.volume.take(), None);
+    slot.receive(&ch, key, Action::Volume(None, 0.25), true);
+    assert_eq!(slot.volume.take(), Some(0.25));
+    slot.receive(&ch, key, Action::Volume(None, 0.7), false);
+    assert_eq!(slot.volume.take(), None);
+    slot.receive(&ch, key, Action::Pan(None, 0.8), true);
+    assert_eq!(slot.pan.take(), None);
 }
 
 #[test]
