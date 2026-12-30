@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use ksni::{MenuItem, blocking::TrayMethods, menu::StandardItem};
 
 pub struct Tray;
@@ -15,15 +16,30 @@ pub fn start() -> Option<Registration> {
     // on D-Bus and let ksni follow the watcher's owner changes.
     Tray.assume_sni_available(true)
         .spawn()
-        .map_err(|e| eprintln!("Tray unavailable: {e}"))
+        .map_err(|e| {
+            report(format!(
+                "{}: {e}",
+                t("Tray unavailable", "Системный трей недоступен")
+            ))
+        })
         .ok()
         .map(Registration)
+}
+fn report(message: String) {
+    eprintln!("{message}");
+    crate::notices::post(message, true);
 }
 fn send(command: &str) {
     match crate::runtime::forward(command) {
         Ok(true) => (),
-        Ok(false) => eprintln!("Tray: control socket unavailable"),
-        Err(e) => eprintln!("Tray: {e}"),
+        Ok(false) => report(
+            t(
+                "Tray: control socket unavailable",
+                "Трей: сокет управления недоступен",
+            )
+            .to_string(),
+        ),
+        Err(e) => report(format!("{}: {e}", t("Tray", "Трей"))),
     }
 }
 impl ksni::Tray for Tray {
@@ -43,6 +59,9 @@ impl ksni::Tray for Tray {
             data: crate::identity::tray_argb(),
         }]
     }
+    // Overriding this hook makes ksni rebuild cached labels on menu open.
+    fn menu_about_to_show(&mut self) {}
+
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let item = |title: &str, command: &'static str| {
             StandardItem {
@@ -53,15 +72,15 @@ impl ksni::Tray for Tray {
             .into()
         };
         vec![
-            item("Open FaderQ", "show"),
+            item(t("Open FaderQ", "Открыть FaderQ"), "show"),
             MenuItem::Separator,
-            item("Equalizer", "eq"),
-            item("Mixer", "--mixer"),
-            item("Microphone", "--mic"),
-            item("Effects", "--effects"),
-            item("Settings", "settings"),
+            item(t("Equalizer", "Эквалайзер"), "eq"),
+            item(t("Mixer", "Микшер"), "--mixer"),
+            item(t("Microphone", "Микрофон"), "--mic"),
+            item(t("Effects", "Эффекты"), "--effects"),
+            item(t("Settings", "Настройки"), "settings"),
             MenuItem::Separator,
-            item("Quit", "quit"),
+            item(t("Quit", "Выйти"), "quit"),
         ]
     }
 }

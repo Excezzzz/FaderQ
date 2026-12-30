@@ -1,4 +1,5 @@
 // Fixed-length, memory-only preview. Recording ends before playback starts.
+use crate::i18n::t;
 use crate::pulse::Client;
 use libpulse_binding::{
     def::BufferAttr,
@@ -34,8 +35,10 @@ fn stream(c: &mut Client, source: Option<&str>) -> Result<Stream, String> {
         rate: 48000,
         channels: 2,
     };
-    let mut st = Stream::new(&mut c.ctx, "Microphone preview", &spec, None)
-        .ok_or("Preview stream unavailable")?;
+    let mut st = Stream::new(&mut c.ctx, "Microphone preview", &spec, None).ok_or(t(
+        "Preview stream unavailable",
+        "Поток проверки микрофона недоступен",
+    ))?;
     let attr = BufferAttr {
         maxlength: 192000,
         tlength: 38400,
@@ -53,25 +56,41 @@ fn stream(c: &mut Client, source: Option<&str>) -> Result<Stream, String> {
 impl Job {
     fn poll(&mut self) -> Result<bool, String> {
         if self.started.elapsed() > Duration::from_secs(8) {
-            return Err("Audio preview timed out".into());
+            return Err(t(
+                "Audio preview timed out",
+                "Время проверки микрофона истекло",
+            )
+            .into());
         }
         for _ in 0..32 {
             match self.client.main.iterate(false) {
                 IterateResult::Success(0) => break,
                 IterateResult::Success(_) => (),
-                _ => return Err("Preview disconnected".into()),
+                _ => {
+                    return Err(t(
+                        "Preview disconnected",
+                        "Соединение прервано при проверке микрофона",
+                    )
+                    .into());
+                }
             }
         }
         match self.stream.get_state() {
             State::Ready => (),
-            State::Terminated | State::Failed => return Err("Preview stream failed".into()),
+            State::Terminated | State::Failed => {
+                return Err(t(
+                    "Preview stream failed",
+                    "Ошибка аудиопотока при проверке микрофона",
+                )
+                .into());
+            }
             _ => return Ok(false),
         }
         if let Some(drain) = &self.drain {
             return match drain.get_state() {
                 OpState::Done => Ok(true),
                 OpState::Running => Ok(false),
-                _ => Err("Playback interrupted".into()),
+                _ => Err(t("Playback interrupted", "Воспроизведение прервано").into()),
             };
         }
         if self.playback {
@@ -123,9 +142,9 @@ pub struct Preview {
 impl Preview {
     pub fn label(&self) -> &'static str {
         match &self.job {
-            None => "Test · 4 s",
-            Some(job) if job.playback => "Stop playback",
-            Some(_) => "Stop recording",
+            None => t("Test · 4 s", "Проверка · 4 с"),
+            Some(job) if job.playback => t("Stop playback", "Остановить воспроизведение"),
+            Some(_) => t("Stop recording", "Остановить запись"),
         }
     }
     pub fn source(&self) -> Option<&str> {

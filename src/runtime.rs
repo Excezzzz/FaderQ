@@ -180,6 +180,7 @@ pub fn clear_profiles() -> io::Result<()> {
     purge(&root()?)
 }
 pub struct Engine {
+    bridge: Option<crate::jack::Bridge>,
     control: Option<Control>,
     pub app: App,
     stop: Arc<AtomicBool>,
@@ -205,6 +206,7 @@ impl Engine {
             None
         };
         Ok(Self {
+            bridge: control.is_some().then(crate::jack::Bridge::start),
             app,
             control,
             stop,
@@ -214,6 +216,9 @@ impl Engine {
         })
     }
     fn commands(&mut self, wayland: bool) {
+        if let Some(b) = &mut self.bridge {
+            b.poll();
+        }
         self.app.session.quit |= self.stop.load(Ordering::Relaxed);
         let Some(control) = &self.control else { return };
         let mut bytes = [0; 32];
@@ -285,6 +290,7 @@ impl Drop for Engine {
     fn drop(&mut self) {
         // Stop accepting launches while restoring routes, still under session.lock.
         self.control.take();
+        self.bridge.take();
         self.app.save_session(true);
         self.app.session.preview.stop();
         self.app.mix.release();

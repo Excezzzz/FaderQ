@@ -1,3 +1,4 @@
+use crate::i18n::t as tr;
 use crate::theme;
 use eframe::egui::{self, *};
 use std::{
@@ -79,7 +80,9 @@ impl Draft {
                 ctx.request_repaint_after(Duration::from_millis(40));
                 return;
             }
-            Err(mpsc::TryRecvError::Disconnected) => self.error = Some("Eyedropper stopped".into()),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.error = Some(tr("Eyedropper stopped", "Пипетка перестала отвечать").into())
+            }
             Ok(Err(err)) => self.error = Some(err),
             Ok(Ok(value)) => self.set(value),
         }
@@ -106,7 +109,7 @@ pub fn show(ui: &mut egui::Ui, accent: &mut [u8; 3], s: f32) {
     p.text(
         row.left_center(),
         Align2::LEFT_CENTER,
-        "Accent",
+        tr("Accent", "Цвет акцента"),
         FontId::proportional(15. * s),
         c.fg,
     );
@@ -170,7 +173,11 @@ fn dialog(ui: &mut Ui, draft: &mut Draft, original: Rgb, s: f32) -> Option<Rgb> 
     ui.spacing_mut().item_spacing = vec2(8., 12.) * s;
     ui.style_mut().override_font_id = Some(FontId::proportional(14. * s));
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Accent color").size(18. * s).strong());
+        ui.label(
+            RichText::new(tr("Accent color", "Цвет акцента"))
+                .size(18. * s)
+                .strong(),
+        );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let (r, response) = ui.allocate_exact_size(vec2(54., 24.) * s, Sense::hover());
             let p = ui.painter();
@@ -189,8 +196,10 @@ fn dialog(ui: &mut Ui, draft: &mut Draft, original: Rgb, s: f32) -> Option<Rgb> 
                 c.track,
             );
             response.on_hover_text(format!(
-                "Current {}   New {}",
+                "{} {}   {} {}",
+                tr("Current", "Текущий"),
                 hex(original),
+                tr("New", "Новый"),
                 hex(draft.current())
             ));
         });
@@ -244,21 +253,27 @@ fn dialog(ui: &mut Ui, draft: &mut Draft, original: Rgb, s: f32) -> Option<Rgb> 
     });
     draft.poll(ui.ctx());
     let value = parse_hex(&draft.text);
+    if let Some(err) = draft.error.take() {
+        crate::notices::post(err, true);
+    }
     let (message, ink) = if draft.pending.is_some() {
-        ("Pick a color on screen…", c.muted)
+        (
+            tr("Pick a color on screen…", "Выберите цвет на экране…"),
+            c.muted,
+        )
     } else if value.is_none() {
         (
-            "Enter six hex digits, e.g. #75C5FF",
+            tr(
+                "Enter six hex digits, e.g. #75C5FF",
+                "Введите цвет в формате #75C5FF",
+            ),
             ui.visuals().error_fg_color,
         )
     } else {
-        (
-            draft.error.as_deref().unwrap_or_default(),
-            ui.visuals().error_fg_color,
-        )
+        ("", ui.visuals().error_fg_color)
     };
     if !message.is_empty() {
-        ui.add(Label::new(RichText::new(message).size(12. * s).color(ink)).truncate())
+        ui.add(Label::new(RichText::new(message).size(12. * s).color(ink)).wrap())
             .on_hover_text(message);
     }
     ui.separator();
@@ -266,11 +281,14 @@ fn dialog(ui: &mut Ui, draft: &mut Draft, original: Rgb, s: f32) -> Option<Rgb> 
         let size = vec2(88., 32.) * s;
         let apply = ui.add_enabled(
             value.is_some() && draft.pending.is_none(),
-            Button::new(RichText::new("Apply").color(c.bg))
+            Button::new(RichText::new(tr("Apply", "Применить")).color(c.bg))
                 .fill(c.accent)
                 .min_size(size),
         );
-        if ui.add(Button::new("Cancel").min_size(size)).clicked() {
+        if ui
+            .add(Button::new(tr("Cancel", "Отмена")).min_size(size))
+            .clicked()
+        {
             ui.close();
         }
         if apply.clicked() { value } else { None }
@@ -283,7 +301,7 @@ fn eyedropper(ui: &mut Ui, s: f32) -> bool {
     let (r, hit) = ui.allocate_exact_size(vec2(38., 32.) * s, Sense::click());
     let hit = hit
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text("Pick a screen color");
+        .on_hover_text(tr("Pick a screen color", "Выбрать цвет на экране"));
     let t = theme::motion(ui.ctx(), hit.id, hit.hovered() || hit.has_focus(), 0.1);
     let p = ui.painter();
     p.rect_filled(r, 5. * s, theme::blend(c.surface, c.hover, t));

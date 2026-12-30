@@ -1,0 +1,708 @@
+use crate::{i18n::t, theme, updater};
+use eframe::egui::*;
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Mutex,
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+const LIMIT: usize = 48;
+static POSTED: Mutex<VecDeque<(String, bool)>> = Mutex::new(VecDeque::new());
+pub fn post(message: impl Into<String>, error: bool) {
+    let mut q = POSTED.lock().unwrap();
+    if q.len() == LIMIT {
+        q.pop_front();
+    }
+    q.push_back((message.into(), error));
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Info,
+    Warning,
+    Error,
+    Update,
+}
+const LIFETIME: f32 = 5.;
+const STACK: usize = 3;
+fn same_notice(previous: &str, next: &str, kind: Kind) -> bool {
+    previous == next || (kind == Kind::Error && previous.strip_prefix("EQ · ") == Some(next))
+}
+#[derive(Clone, Copy)]
+struct Ink {
+    fill: Color32,
+    edge: Color32,
+    text: Color32,
+    icon: Color32,
+}
+
+impl Kind {
+    fn ink(self, light: bool) -> Ink {
+        let [fill, edge, text, icon] = match (light, self) {
+            (false, Self::Warning) => [0x382515, 0x68401c, 0xffdbb4, 0xffaa52],
+            (false, Self::Error) => [0x39191d, 0x712b33, 0xffd5d7, 0xff747f],
+            (false, _) => [0x222225, 0x39393e, 0xeeeeef, 0xbdbdc4],
+            (true, Self::Warning) => [0xffefdc, 0xf2c890, 0x723504, 0xa54a00],
+            (true, Self::Error) => [0xffe6e8, 0xf1b7bd, 0x871924, 0xb52231],
+            (true, _) => [0xeeeeef, 0xd7d7da, 0x222225, 0x595961],
+        }
+        .map(|v: u32| Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8));
+        Ink {
+            fill,
+            edge,
+            text,
+            icon,
+        }
+    }
+    fn symbol(self, p: &Painter, c: Pos2, color: Color32) {
+        let pen = Stroke::new(1.35_f32, color);
+        let line = |a: Vec2, b: Vec2| {
+            p.line_segment([c + a, c + b], pen);
+        };
+        if self == Self::Warning {
+            p.add(Shape::closed_line(
+                vec![c + vec2(0., -7.), c + vec2(7.5, 6.), c + vec2(-7.5, 6.)],
+                pen,
+            ));
+            line(vec2(0., -2.5), vec2(0., 1.5));
+            p.circle_filled(c + vec2(0., 3.5), 0.8, color);
+        } else if self == Self::Update {
+            line(vec2(0., -6.), vec2(0., 3.));
+            line(vec2(-4., -1.), vec2(0., 3.));
+            line(vec2(4., -1.), vec2(0., 3.));
+            line(vec2(-6., 6.), vec2(6., 6.));
+        } else {
+            p.circle_stroke(c, 6.6, pen);
+            let dir = if self == Self::Error { -1. } else { 1. };
+            line(vec2(0., -dir), vec2(0., 3.7 * dir));
+            p.circle_filled(c - vec2(0., 3.1 * dir), 0.9, color);
+        }
+    }
+}
+fn card(kind: Kind, light: bool) -> (Frame, Ink) {
+    let ink = kind.ink(light);
+    let frame = Frame::new()
+        .fill(ink.fill)
+        .stroke(Stroke::new(1_f32, ink.edge))
+        .corner_radius(8)
+        .inner_margin(Margin::symmetric(11, 9));
+    (frame, ink)
+}
+fn visibility(age: f32, duration: f32) -> f32 {
+    if age >= LIFETIME {
+        return 0.;
+    }
+    if duration <= 0. {
+        return 1.;
+    }
+    let x = (age.min(LIFETIME - age) / duration).clamp(0., 1.);
+    x * x * (3. - 2. * x)
+}
+fn message(ui: &mut Ui, entry: &Entry, ink: Ink, compact: bool) -> bool {
+    let mut close = false;
+    let width = ui.available_width();
+    let mut job = text::LayoutJob::simple(
+        entry.text.clone(),
+        FontId::proportional(13.),
+        ink.text,
+        width - if compact { 50. } else { 25. },
+    );
+    if compact {
+        job.wrap.max_rows = 4;
+    }
+    let galley = ui.painter().layout_job(job);
+    let (r, _) = ui.allocate_exact_size(vec2(width, galley.size().y.max(20.)), Sense::hover());
+    let c = r.left_center() + vec2(8., 0.);
+    entry.kind.symbol(ui.painter(), c, ink.icon);
+    ui.painter().galley(
+        r.left_center() + vec2(25., -galley.size().y * 0.5),
+        galley,
+        ink.text,
+    );
+    if compact {
+        let c = r.right_center() - vec2(7., 0.);
+        let resp = ui
+            .interact(
+                Rect::from_center_size(c, Vec2::splat(22.)),
+                ui.id().with("close"),
+                Sense::click(),
+            )
+            .on_hover_cursor(CursorIcon::PointingHand);
+        let pen = Stroke::new(1.25_f32, if resp.hovered() { ink.text } else { ink.icon });
+        for v in [vec2(4., 4.), vec2(4., -4.)] {
+            ui.painter().line_segment([c - v, c + v], pen);
+        }
+        close = resp.clicked();
+    }
+    close
+}
+
+struct Entry {
+    text: String,
+    kind: Kind,
+    at: Instant,
+}
+enum Work {
+    Check(JoinHandle<Result<Option<updater::Release>, String>>, bool),
+    Install(JoinHandle<Result<updater::Installation, String>>),
+}
+#[derive(Clone)]
+pub enum Action {
+    #[cfg(target_os = "linux")]
+    Delete(String),
+    #[cfg(target_os = "linux")]
+    Purge,
+    Install,
+    #[cfg(any(windows, test))]
+    Quit,
+}
+#[derive(Default)]
+pub struct Center {
+    history: VecDeque<Entry>,
+    tracked: HashMap<&'static str, String>,
+    open: bool,
+    unread: bool,
+    active: VecDeque<Instant>,
+    just_opened: bool,
+    work: Option<Work>,
+    release: Option<updater::Release>,
+    prompt: Option<(String, Action)>,
+    #[cfg(target_os = "linux")]
+    pub accepted: Option<Action>,
+}
+impl Center {
+    #[cfg(target_os = "linux")]
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+    #[cfg(target_os = "linux")]
+    pub fn version(&self) -> Option<&str> {
+        self.release.as_ref().map(|r| r.version.as_str())
+    }
+    pub fn start(&mut self) {
+        self.check(false);
+    }
+    fn check(&mut self, manual: bool) {
+        if self.work.is_none() {
+            self.work = Some(Work::Check(std::thread::spawn(updater::check), manual));
+        }
+    }
+    fn push(&mut self, text: String, kind: Kind) {
+        let now = Instant::now();
+        if text.trim().is_empty()
+            || self.history.iter().take(6).any(|e| {
+                e.kind == kind
+                    && same_notice(&e.text, &text, kind)
+                    && e.at.elapsed().as_secs_f32() < LIFETIME
+            })
+        {
+            return;
+        }
+        self.active
+            .retain(|at| now.duration_since(*at).as_secs_f32() < LIFETIME);
+        self.history.push_front(Entry {
+            text,
+            kind,
+            at: now,
+        });
+        self.history.truncate(LIMIT);
+        self.unread = !self.open;
+        if !self.open && self.prompt.is_none() {
+            if self.active.len() >= STACK {
+                let idx = self
+                    .active
+                    .iter()
+                    .position(|at| {
+                        self.history
+                            .iter()
+                            .any(|e| e.at == *at && e.kind == Kind::Info)
+                    })
+                    .unwrap_or(0);
+                self.active.remove(idx);
+            }
+            self.active.push_back(now);
+        }
+    }
+    pub fn warning(&mut self, text: impl Into<String>) {
+        self.push(text.into(), Kind::Warning);
+    }
+    pub fn error(&mut self, text: impl Into<String>) {
+        self.push(crate::i18n::diagnostic(text.into()), Kind::Error);
+    }
+    pub fn info(&mut self, text: impl Into<String>) {
+        self.push(text.into(), Kind::Info);
+    }
+    pub fn track_warning(&mut self, key: &'static str, text: &str) {
+        if self.changed(key, text) {
+            self.warning(text);
+        }
+    }
+    fn changed(&mut self, key: &'static str, text: &str) -> bool {
+        if text.is_empty() {
+            self.tracked.remove(key);
+            return false;
+        }
+        if self.tracked.get(key).is_some_and(|s| s == text) {
+            return false;
+        }
+        self.tracked.insert(key, text.into());
+        true
+    }
+    pub fn track(&mut self, key: &'static str, text: &str, error: bool) {
+        if !self.changed(key, text) {
+            return;
+        }
+        if error {
+            self.error(text);
+        } else {
+            self.info(text);
+        }
+    }
+    pub fn confirm(&mut self, text: String, act: Action) {
+        self.open = false;
+        self.active.clear();
+        self.prompt = Some((text, act));
+    }
+    fn install_prompt(&mut self) {
+        if let Some(r) = &self.release {
+            self.confirm(
+                format!(
+                    "{} {}?",
+                    t("Download and install FaderQ", "Скачать и установить FaderQ"),
+                    r.version
+                ),
+                Action::Install,
+            );
+        }
+    }
+    fn poll(&mut self, ctx: &Context) {
+        for (msg, err) in POSTED.lock().unwrap().drain(..) {
+            if err { self.error(msg) } else { self.info(msg) }
+        }
+        let done = match &self.work {
+            None => return,
+            Some(Work::Check(j, _)) => j.is_finished(),
+            Some(Work::Install(j)) => j.is_finished(),
+        };
+        if !done {
+            ctx.request_repaint_after(Duration::from_millis(150));
+            return;
+        }
+        let failed = |_| t("Update worker stopped", "Служба обновлений остановлена").to_owned();
+        match self.work.take().unwrap() {
+            Work::Check(j, manual) => match j.join().map_err(failed).and_then(|v| v) {
+                Ok(r) => {
+                    self.release = r;
+                    if let Some(r) = &self.release {
+                        self.push(
+                            format!(
+                                "{} {}",
+                                t("FaderQ update available", "Доступна новая версия FaderQ"),
+                                r.version
+                            ),
+                            Kind::Update,
+                        );
+                    } else if manual {
+                        self.info(t(
+                            "FaderQ is up to date",
+                            "Установлена последняя версия FaderQ",
+                        ))
+                    }
+                }
+                Err(e) if e == "GitHub request failed or exceeded its size limit." => {
+                    self.warning(t(
+                        "Couldn’t check GitHub for updates.",
+                        "Не удалось проверить обновления на GitHub.",
+                    ))
+                }
+                Err(e) => self.warning(crate::i18n::diagnostic(format!(
+                    "{} · {e}",
+                    t(
+                        "Cannot check for updates",
+                        "Не удалось проверить обновления"
+                    )
+                ))),
+            },
+            Work::Install(j) => match j.join().map_err(failed).and_then(|v| v) {
+                Ok(result) => {
+                    self.release = None;
+                    match result {
+                        #[cfg(windows)]
+                        updater::Installation::Setup => self.confirm(
+                            t(
+                                "Setup started. Quit FaderQ to continue?",
+                                "Установщик запущен. Закрыть FaderQ для продолжения?",
+                            )
+                            .into(),
+                            Action::Quit,
+                        ),
+                        #[cfg(target_os = "linux")]
+                        updater::Installation::Local => self.info(t(
+                            "Update installed. Restart FaderQ to use it.",
+                            "Обновление установлено. Перезапустите FaderQ.",
+                        )),
+                        #[cfg(target_os = "linux")]
+                        updater::Installation::PackageManager => self.info(t(
+                            "Confirm installation in the package manager, then restart FaderQ.",
+                            "Подтвердите установку в менеджере пакетов и перезапустите FaderQ.",
+                        )),
+                    }
+                }
+                Err(e) => self.error(format!("{} · {e}", t("Update failed", "Ошибка обновления"))),
+            },
+        }
+    }
+    pub fn toggle(&mut self) {
+        self.open = !self.open;
+        self.just_opened = self.open;
+        self.unread = false;
+        self.active.clear();
+        self.prompt = None;
+    }
+    pub fn badge(&self, p: &Painter, at: Pos2, s: f32) {
+        let pal = theme::palette(p.ctx());
+        if self.release.is_some() || self.unread {
+            p.circle_filled(at, 6. * s, pal.bg);
+            p.circle_filled(at, 4. * s, pal.accent);
+        }
+    }
+    #[cfg(windows)]
+    pub fn bell(&mut self, ui: &mut Ui) {
+        let (r, resp) = ui.allocate_exact_size(vec2(32., 32.), Sense::click());
+        crate::icons::draw(
+            ui.painter(),
+            r.center(),
+            crate::icons::Icon::Bell,
+            0.9,
+            theme::palette(ui.ctx()).fg,
+        );
+        self.badge(ui.painter(), r.center() + vec2(7., -7.), 1.);
+        if resp
+            .on_hover_text(t("Notifications", "Уведомления"))
+            .clicked()
+        {
+            self.toggle()
+        }
+    }
+    #[cfg(windows)]
+    pub fn settings(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t("Language", "Язык"));
+            let mut russian = crate::i18n::ru();
+            ui.selectable_value(&mut russian, false, "English");
+            ui.selectable_value(&mut russian, true, "Русский");
+            if russian != crate::i18n::ru() {
+                crate::i18n::set_ru(russian);
+            }
+        });
+        self.updates(ui);
+    }
+    pub fn updates(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.weak(concat!("FaderQ ", env!("CARGO_PKG_VERSION")));
+            match &self.work {
+                Some(Work::Check(..)) => {
+                    ui.label(t("Checking…", "Проверка…"));
+                }
+                Some(Work::Install(..)) => {
+                    ui.label(t("Installing…", "Установка…"));
+                }
+                None => {
+                    if let Some(r) = &self.release {
+                        if ui
+                            .button(format!("{} {}", t("Install", "Установить"), r.version))
+                            .clicked()
+                        {
+                            self.install_prompt();
+                        }
+                    } else if ui
+                        .button(t("Check for updates", "Проверить обновления"))
+                        .clicked()
+                    {
+                        self.check(true);
+                    }
+                }
+            }
+        });
+    }
+    fn toasts(&mut self, ctx: &Context, light: bool) {
+        let duration = (ctx.style().animation_time * 1.35).min(0.35);
+        let now = Instant::now();
+        self.active
+            .retain(|at| now.duration_since(*at).as_secs_f32() < LIFETIME);
+        if self.active.is_empty() {
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.active.clear();
+            return;
+        }
+        let mut bottom = 14.;
+        let mut install = false;
+        let mut closed = None;
+        for at in &self.active {
+            let Some(entry) = self.history.iter().find(|e| e.at == *at) else {
+                continue;
+            };
+            let age = now.duration_since(*at).as_secs_f32();
+            let fade = visibility(age, duration);
+            if fade < 1. {
+                ctx.request_repaint();
+            } else {
+                ctx.request_repaint_after(Duration::from_secs_f32(
+                    (LIFETIME - duration - age).max(0.),
+                ));
+            }
+            let (frame, ink) = card(entry.kind, light);
+            let width = (ctx.screen_rect().width() - 60.).clamp(170., 278.);
+            let id = Id::new(("notice", at));
+            let y = theme::transition(ctx, id.with("y"), bottom, 0.16);
+            let response = Area::new(id)
+                .order(Order::Foreground)
+                .movable(false)
+                .default_size(vec2(width + 24., 40.))
+                .anchor(Align2::RIGHT_BOTTOM, vec2(-14. + (1. - fade) * 10., -y))
+                .fade_in(false)
+                .show(ctx, |ui| {
+                    ui.set_opacity(fade);
+                    frame.show(ui, |ui| {
+                        ui.set_width(width);
+                        if message(ui, entry, ink, true) {
+                            closed = Some(*at);
+                        }
+                        if entry.kind == Kind::Update && self.release.is_some() {
+                            ui.add_space(4.);
+                            install |= ui
+                                .add_enabled(
+                                    self.work.is_none(),
+                                    Button::new(t("Download and install", "Скачать и установить")),
+                                )
+                                .clicked();
+                        }
+                    });
+                });
+            bottom += response.response.rect.height() + 6.;
+        }
+        if let Some(at) = closed {
+            self.active.retain(|a| *a != at);
+        }
+        if install {
+            self.install_prompt();
+        }
+    }
+    pub fn show(&mut self, ctx: &Context) -> bool {
+        self.poll(ctx);
+        let light = !ctx.style().visuals.dark_mode;
+        if !self.open && self.prompt.is_none() {
+            self.toasts(ctx, light);
+            return false;
+        }
+        let pal = theme::palette(ctx);
+        let mut close = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        let mut yes = false;
+        let mut install = false;
+        let mut clear = false;
+        let history = self.open;
+        let w = (ctx.screen_rect().width() - 64.).clamp(180., if history { 328. } else { 284. });
+        let h = (ctx.screen_rect().height() - 162.).clamp(90., 360.);
+        let panel = Area::new(Id::new(("notice-center", history)))
+            .order(Order::Foreground)
+            .movable(false)
+            .anchor(Align2::RIGHT_BOTTOM, vec2(-14., -14.))
+            .show(ctx, |ui| {
+                if let Some((msg, act)) = &self.prompt {
+                    let (frame, ink) = card(Kind::Warning, light);
+                    frame.show(ui, |ui| {
+                        ui.set_width(w);
+                        ui.add(Label::new(RichText::new(msg).size(13.).color(ink.text)).wrap());
+                        ui.add_space(6.);
+                        ui.horizontal_wrapped(|ui| {
+                            let label = match act {
+                                Action::Install => t("Install", "Установить"),
+                                #[cfg(any(windows, test))]
+                                Action::Quit => t("Quit", "Выйти"),
+                                #[cfg(target_os = "linux")]
+                                Action::Delete(_) => t("Delete", "Удалить"),
+                                #[cfg(target_os = "linux")]
+                                Action::Purge => t("Delete and quit", "Удалить и выйти"),
+                            };
+                            yes = ui
+                                .add(
+                                    Button::new(RichText::new(label).color(ink.fill))
+                                        .fill(ink.icon),
+                                )
+                                .clicked();
+                            close |= ui
+                                .add(
+                                    Button::new(
+                                        RichText::new(t("Cancel", "Отмена")).color(ink.text),
+                                    )
+                                    .frame(false),
+                                )
+                                .clicked();
+                        });
+                    });
+                    return;
+                }
+                Frame::new()
+                    .fill(pal.surface)
+                    .stroke(Stroke::new(1_f32, pal.line))
+                    .corner_radius(10)
+                    .inner_margin(10)
+                    .show(ui, |ui| {
+                        ui.set_width(w);
+                        ui.spacing_mut().item_spacing = vec2(7., 6.);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(t("Notifications", "Уведомления"))
+                                    .size(14.)
+                                    .strong()
+                                    .color(pal.fg),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                close |= ui
+                                    .add(
+                                        Button::new(RichText::new("×").size(17.).color(pal.muted))
+                                            .frame(false),
+                                    )
+                                    .clicked();
+                                if !self.history.is_empty() {
+                                    clear = ui.small_button(t("Clear", "Очистить")).clicked();
+                                }
+                            });
+                        });
+                        ScrollArea::vertical().max_height(h).show(ui, |ui| {
+                            if self.history.is_empty() {
+                                ui.weak(t("No notifications", "Нет уведомлений"));
+                            }
+                            for e in &self.history {
+                                let (frame, ink) = card(e.kind, light);
+                                frame.show(ui, |ui| {
+                                    message(ui, e, ink, false);
+                                });
+                            }
+                        });
+                        if self.release.is_some() {
+                            install = ui
+                                .add_enabled(
+                                    self.work.is_none(),
+                                    Button::new(t("Download and install", "Скачать и установить")),
+                                )
+                                .clicked();
+                        }
+                    });
+            });
+        if history && !std::mem::take(&mut self.just_opened) && panel.response.clicked_elsewhere() {
+            close = true;
+        }
+        if clear {
+            self.history.clear();
+        }
+        if close {
+            self.open = false;
+            self.prompt = None;
+            self.active.clear();
+        }
+        if install {
+            self.install_prompt();
+        }
+        if yes && let Some((_, act)) = self.prompt.take() {
+            match act {
+                Action::Install => {
+                    if let Some(r) = self.release.clone()
+                        && self.work.is_none()
+                    {
+                        self.work = Some(Work::Install(std::thread::spawn(move || {
+                            updater::install(&r)
+                        })));
+                        self.info(t(
+                            "Downloading and verifying the update…",
+                            "Загрузка и проверка обновления…",
+                        ));
+                    }
+                }
+                #[cfg(any(windows, test))]
+                Action::Quit => return true,
+                #[cfg(target_os = "linux")]
+                other => self.accepted = Some(other),
+            }
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn history_is_bounded_and_status_changes_do_not_hide_errors() {
+        let mut c = Center::default();
+        for n in 0..100 {
+            c.info(n.to_string());
+        }
+        assert_eq!(c.history.len(), LIMIT);
+        c.track("route", "failed", true);
+        c.track("route", "failed", true);
+        c.track("mic", "connected", false);
+        assert_eq!(c.history[0].text, "connected");
+        assert_eq!(c.history[1].text, "failed");
+        assert!(c.active.contains(&c.history[1].at));
+        assert_eq!(c.history.iter().filter(|e| e.text == "failed").count(), 1);
+        assert!(c.unread);
+        c.toggle();
+        assert!(c.open && !c.unread && c.active.is_empty());
+        c.confirm("continue?".into(), Action::Quit);
+        c.error("new");
+        assert!(c.prompt.is_some() && !c.open && c.active.is_empty());
+        c.toggle();
+        assert!(c.prompt.is_none());
+    }
+    #[test]
+    fn one_card_per_audio_failure() {
+        let mut c = Center::default();
+        c.error("EQ · Access denied");
+        c.error("Access denied");
+        c.warning("Disconnected");
+        c.info("Saved");
+        assert_eq!(c.history.len(), 3);
+        assert_eq!(c.active.len(), 3);
+        c.active[0] = Instant::now() - Duration::from_secs(6);
+        let _ = Context::default().run(RawInput::default(), |ctx| c.toasts(ctx, false));
+        assert_eq!(c.active.len(), 2);
+    }
+    #[test]
+    fn five_seconds_including_fades() {
+        for d in [0.1, 0.2, 0.35] {
+            assert_eq!(visibility(0., d), 0.);
+            assert!((visibility(d / 2., d) - 0.5).abs() < 0.001);
+            assert_eq!(visibility(2., d), 1.);
+            assert!((visibility(5. - d / 2., d) - 0.5).abs() < 0.001);
+            assert_eq!(visibility(5., d), 0.);
+        }
+        assert_eq!(visibility(4.99, 0.), 1.);
+        assert_eq!(visibility(5., 0.), 0.);
+    }
+    #[test]
+    fn escape_cancels_confirmation() {
+        let mut c = Center::default();
+        c.confirm("continue?".into(), Action::Quit);
+        let ctx = Context::default();
+        let event = Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let _ = ctx.run(
+            RawInput {
+                events: vec![event],
+                ..Default::default()
+            },
+            |ctx| {
+                assert!(!c.show(ctx));
+            },
+        );
+        assert!(c.prompt.is_none());
+    }
+}

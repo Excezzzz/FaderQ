@@ -1,4 +1,5 @@
 use crate::midi::{Event, Key};
+use crate::{i18n::t, notices::post};
 use eframe::egui::{self, Ui};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -20,18 +21,18 @@ impl Control {
         match self {
             Self::Fader => {
                 if cfg!(windows) {
-                    "Volume"
+                    t("Volume", "Громкость")
                 } else {
-                    "Volume / EQ"
+                    t("Volume / EQ", "Громкость / EQ")
                 }
             }
-            Self::Pan => "Balance",
-            Self::Encoder => "Balance · relative",
-            Self::Mute => "Mute",
-            Self::Play => "Play / Pause",
-            Self::Stop => "Stop",
-            Self::Next => "Next",
-            Self::Previous => "Previous",
+            Self::Pan => t("Balance", "Баланс"),
+            Self::Encoder => t("Balance · relative", "Баланс · шагами"),
+            Self::Mute => t("Mute", "Выключить звук"),
+            Self::Play => t("Play / Pause", "Пуск / пауза"),
+            Self::Stop => t("Stop", "Стоп"),
+            Self::Next => t("Next", "Следующий трек"),
+            Self::Previous => t("Previous", "Предыдущий трек"),
         }
     }
     fn channel(self) -> bool {
@@ -63,7 +64,6 @@ pub struct Learn {
     slot: Option<usize>,
     armed: Option<Instant>,
     held: Vec<Key>,
-    message: String,
     blocked: Option<(Key, Instant)>,
 }
 pub enum Action {
@@ -76,9 +76,10 @@ pub enum Action {
 }
 fn db() -> Result<rusqlite::Connection, String> {
     #[cfg(windows)]
-    let dir = std::path::PathBuf::from(
-        std::env::var_os("LOCALAPPDATA").ok_or("Missing application data folder")?,
-    )
+    let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(t(
+        "Missing application data folder",
+        "Папка данных приложения не найдена",
+    ))?)
     .join("FaderQ");
     #[cfg(not(windows))]
     let dir = crate::runtime::root()
@@ -90,13 +91,21 @@ fn db() -> Result<rusqlite::Connection, String> {
     Ok(conn)
 }
 fn label(slot: Option<usize>) -> String {
-    slot.map_or_else(|| "Master".into(), |i| format!("CH {}", i + 1))
+    slot.map_or_else(
+        || t("Master", "Мастер").into(),
+        |i| format!("{} {}", t("CH", "Канал"), i + 1),
+    )
 }
 fn key_name(key: Key) -> String {
+    let ch = t("Ch", "Кан.");
     match key {
-        Key::Bend(c) => format!("Pitch bend · Ch {}", c + 1),
-        Key::Cc(c, n) => format!("CC {n} · Ch {}", c + 1),
-        Key::Note(c, n) => format!("Note {n} · Ch {}", c + 1),
+        Key::Bend(c) => format!(
+            "{} · {ch} {}",
+            t("Pitch bend", "Изменение высоты тона"),
+            c + 1
+        ),
+        Key::Cc(c, n) => format!("CC {n} · {ch} {}", c + 1),
+        Key::Note(c, n) => format!("{} {n} · {ch} {}", t("Note", "Нота"), c + 1),
     }
 }
 impl Learn {
@@ -116,13 +125,28 @@ impl Learn {
         match result {
             Ok(Some(s)) => match serde_json::from_str(&s) {
                 Ok(c) => self.config = c,
-                Err(_) => self.message = "Could not decode MIDI mappings".into(),
+                Err(_) => post(
+                    t(
+                        "Could not decode MIDI mappings",
+                        "Не удалось распознать назначения MIDI",
+                    ),
+                    true,
+                ),
             },
             Ok(None) => {}
-            Err(e) => self.message = e,
+            Err(e) => post(
+                format!(
+                    "{} · {e}",
+                    t(
+                        "Could not load MIDI mappings",
+                        "Не удалось загрузить назначения MIDI"
+                    )
+                ),
+                true,
+            ),
         }
     }
-    fn save(&mut self) {
+    fn save(&self) -> bool {
         let result = serde_json::to_string(&self.config)
             .map_err(|e| e.to_string())
             .and_then(|s| {
@@ -131,8 +155,16 @@ impl Learn {
                     .map_err(|e| e.to_string())
             });
         if let Err(e) = result {
-            self.message = format!("Mapping not saved · {e}");
+            post(
+                format!(
+                    "{} · {e}",
+                    t("Mapping not saved", "Назначение не сохранено")
+                ),
+                true,
+            );
+            return false;
         }
+        true
     }
     pub fn changed(&mut self) -> bool {
         self.load();
@@ -143,6 +175,14 @@ impl Learn {
     }
     pub fn cancel(&mut self) {
         self.armed = None;
+    }
+    fn expire(&mut self) -> bool {
+        if self.armed.is_some_and(|end| Instant::now() >= end) {
+            self.cancel();
+            post(t("Learn timed out", "Время обучения истекло"), true);
+            return true;
+        }
+        false
     }
     pub fn disconnected(&mut self) {
         self.cancel();
@@ -155,12 +195,10 @@ impl Learn {
         if release {
             self.held.retain(|k| *k != key);
         }
-        if let Some(deadline) = self.armed {
-            if Instant::now() >= deadline {
-                self.cancel();
-                self.message = "Learn timed out".into();
-                return Some(Action::Block);
-            }
+        if self.expire() {
+            return Some(Action::Block);
+        }
+        if self.armed.is_some() {
             if (self.control.button() && (release || matches!(key, Key::Bend(_))))
                 || (!self.control.button() && !matches!(event, Event::Absolute(..)))
             {
@@ -182,12 +220,16 @@ impl Learn {
                 control: self.control,
                 slot,
             });
-            self.message = format!("Mapped {}", key_name(key));
             if self.control.button() {
                 self.held.push(key);
             }
             self.blocked = Some((key, Instant::now()));
-            self.save();
+            if self.save() {
+                post(
+                    format!("{} {}", t("Mapped", "Назначено"), key_name(key)),
+                    false,
+                );
+            }
             return Some(Action::Block);
         }
         if let Some((blocked, at)) = self.blocked
@@ -239,23 +281,36 @@ impl Learn {
         let old = self.config.port.clone();
         let mut refresh = false;
         ui.horizontal_wrapped(|ui| {
-            ui.label("MIDI input");
+            ui.label(t("MIDI input", "MIDI-вход"));
             egui::ComboBox::from_id_salt("midi-source")
                 .width(240.)
-                .selected_text(self.port().unwrap_or("Automatic"))
+                .selected_text(self.port().unwrap_or(t("Automatic", "Автоматически")))
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.config.port, None, "Automatic");
+                    ui.selectable_value(
+                        &mut self.config.port,
+                        None,
+                        t("Automatic", "Автоматически"),
+                    );
                     for name in &self.ports {
                         ui.selectable_value(&mut self.config.port, Some(name.clone()), name);
                     }
                 });
-            refresh = ui.button("Refresh").clicked();
+            refresh = ui.button(t("Refresh", "Обновить")).clicked();
         });
         if refresh || !ui.data(|d| d.get_temp::<bool>("midi-listed".into()).unwrap_or_default()) {
             ui.data_mut(|d| d.insert_temp("midi-listed".into(), true));
             match crate::input::ports() {
                 Ok(names) => self.ports = names,
-                Err(e) => self.message = e,
+                Err(e) => post(
+                    format!(
+                        "{} · {e}",
+                        t(
+                            "Could not list MIDI inputs",
+                            "Не удалось получить список MIDI-входов"
+                        )
+                    ),
+                    true,
+                ),
             }
         }
         if old != self.config.port {
@@ -265,7 +320,7 @@ impl Learn {
             return;
         }
         let Some(port) = port else {
-            ui.weak("Connect a controller and enable MIDI control. Select its input here for a custom layout.");
+            ui.weak(t("Connect a controller and enable MIDI control. Select its input here for a custom layout.", "Подключите контроллер и включите управление по MIDI. Чтобы настроить свои назначения, выберите здесь его вход."));
             return;
         };
         let device = crate::input::stable(port);
@@ -275,6 +330,7 @@ impl Learn {
         if self.slot.is_some_and(|i| i >= count) {
             self.slot = None;
         }
+        self.expire();
         let armed = self.armed.is_some();
         ui.horizontal_wrapped(|ui| {
             ui.add_enabled_ui(!armed, |ui| {
@@ -291,15 +347,21 @@ impl Learn {
                     egui::ComboBox::from_id_salt("learn-slot")
                         .selected_text(label(self.slot))
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.slot, None, "Master");
+                            ui.selectable_value(&mut self.slot, None, t("Master", "Мастер"));
                             for i in 0..count {
                                 ui.selectable_value(&mut self.slot, Some(i), label(Some(i)));
                             }
                         });
                 }
             });
-            if ui.button(if armed { "Cancel" } else { "Learn" }).clicked() {
-                self.message.clear();
+            if ui
+                .button(if armed {
+                    t("Cancel", "Отмена")
+                } else {
+                    t("Learn", "Обучить")
+                })
+                .clicked()
+            {
                 self.armed = if armed {
                     None
                 } else {
@@ -307,21 +369,21 @@ impl Learn {
                 };
             }
         });
-        if let Some(end) = self.armed {
-            if Instant::now() >= end {
-                self.cancel();
-                self.message = "Learn timed out".into();
-            }
+        if self.armed.is_some() {
             ui.label(if self.control.button() {
-                "Press a button…"
+                t("Press a button…", "Нажмите кнопку…")
             } else {
-                "Move a fader or knob…"
+                t(
+                    "Move a fader or knob…",
+                    "Сдвиньте фейдер или поверните регулятор…",
+                )
             });
             ui.ctx().request_repaint_after(Duration::from_millis(250));
-        } else if !self.message.is_empty() {
-            ui.label(&self.message);
         } else {
-            ui.weak("Learn replaces the mapping for that control and target.");
+            ui.weak(t(
+                "Learn replaces the mapping for that control and target.",
+                "Обучение заменит прежние назначения для этого регулятора и выбранной функции.",
+            ));
         }
         ui.add_space(8.);
         let mut remove = None;
@@ -339,14 +401,13 @@ impl Learn {
                 if m.control.channel() {
                     ui.weak(label(m.slot));
                 }
-                if ui.small_button("Remove").clicked() {
+                if ui.small_button(t("Remove", "Удалить")).clicked() {
                     remove = Some(i);
                 }
             });
         }
         if let Some(i) = remove {
             self.config.mappings.remove(i);
-            self.message.clear();
             self.save();
         }
     }

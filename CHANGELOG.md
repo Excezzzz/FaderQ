@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added English and Russian UI, a notification history, and bottom-right confirmations.
+- Check GitHub for stable releases on startup and verify downloads before installation.
+- Smooth JACK gain, balance and mute over 20 ms on Linux.
+
 ## 1.0.1
 
 - Linux now bridges direct stereo PipeWire JACK streams into the mixer and restores the original links on exit.

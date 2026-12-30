@@ -3,6 +3,7 @@ use eframe::egui::*;
 #[derive(Clone, Copy)]
 #[cfg_attr(windows, allow(dead_code))]
 pub enum Icon {
+    Bell,
     Equalizer,
     Mixer,
     Mic,
@@ -39,6 +40,19 @@ pub fn draw(p: &Painter, center: Pos2, icon: Icon, s: f32, color: Color32) {
         p.circle_stroke(v, r * u, pen);
     };
     match icon {
+        Icon::Bell => {
+            arc(12., 10., 6., 180., 360.);
+            path(vec![
+                at(6., 10.),
+                at(5.5, 14.),
+                at(3.8, 17.),
+                at(20.2, 17.),
+                at(18.5, 14.),
+                at(18., 10.),
+            ]);
+            arc(12., 18.5, 2.4, 25., 155.);
+            line(at(12., 2.), at(12., 4.));
+        }
         Icon::Equalizer => {
             path(
                 (0..=36)

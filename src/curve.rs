@@ -1,3 +1,4 @@
+use crate::i18n::t as tr;
 use crate::{
     App, Mode,
     eq::{self, Eq},
@@ -207,11 +208,21 @@ fn add_button(ui: &mut Ui, inspector: Rect, s: f32, enabled: bool) -> bool {
     );
     let resp = if enabled {
         resp.on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Add band at the end")
+            .on_hover_text(tr("Add band at the end", "Добавить полосу в конец"))
     } else {
-        resp.on_hover_text(format!("Maximum of {} bands", eq::MAX_BANDS))
+        resp.on_hover_text(format!(
+            "{} {}",
+            tr("Band limit:", "Максимум полос:"),
+            eq::MAX_BANDS
+        ))
     };
-    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, "Add band"));
+    resp.widget_info(|| {
+        WidgetInfo::labeled(
+            WidgetType::Button,
+            enabled,
+            tr("Add band", "Добавить полосу"),
+        )
+    });
     let hot = crate::theme::motion(
         ui.ctx(),
         resp.id,
@@ -434,7 +445,10 @@ fn editor(ui: &mut Ui, r: Rect, eq: &mut Eq, s: f32, fine: bool) {
         label(
             &p,
             r.center(),
-            "Click the graph or + to add a band",
+            tr(
+                "Click the graph or + to add a band",
+                "Чтобы добавить полосу, нажмите на график или «+»",
+            ),
             14. * s,
             pal.muted,
         );
@@ -446,7 +460,10 @@ fn editor(ui: &mut Ui, r: Rect, eq: &mut Eq, s: f32, fine: bool) {
     let menu = Rect::from_center_size(r.right_center() - vec2(229. * s, 0.), vec2(124., 32.) * s);
     let bound = eq.fader(i);
     let caption = |slot: Option<usize>| {
-        slot.map_or_else(|| "Unassigned".to_owned(), |f| format!("Fader {}", f + 1))
+        slot.map_or_else(
+            || tr("Unassigned", "Не назначен").to_owned(),
+            |f| format!("{} {}", tr("Fader", "Фейдер"), f + 1),
+        )
     };
     let mut child = ui.new_child(UiBuilder::new().id_salt(controls).max_rect(menu));
     crate::theme::dropdown(&mut child, "hardware-fader", menu, s)
@@ -461,7 +478,7 @@ fn editor(ui: &mut Ui, r: Rect, eq: &mut Eq, s: f32, fine: bool) {
                 }
             }
         });
-    if crate::console::reset_action(ui, reset, "Reset band", s) {
+    if crate::console::reset_action(ui, reset, "Reset band", tr("Reset band", "Сброс"), s) {
         eq.reset_channel(i);
     }
     let b = &mut eq.settings.bands[i];
@@ -485,13 +502,13 @@ fn editor(ui: &mut Ui, r: Rect, eq: &mut Eq, s: f32, fine: bool) {
     p.text(
         power.left_center() + vec2(27. * s, 0.),
         Align2::LEFT_CENTER,
-        format!("Band {:02}", i + 1),
+        format!("{} {:02}", tr("Band", "Полоса"), i + 1),
         FontId::proportional(15. * s),
         c,
     );
     for (j, title, value, range) in [
-        (0, "Frequency", &mut b.hz, 20.0..=20000.0),
-        (1, "Gain", &mut b.gain, -12.0..=12.0),
+        (0, tr("Frequency", "Частота"), &mut b.hz, 20.0..=20000.0),
+        (1, tr("Gain", "Усиление"), &mut b.gain, -12.0..=12.0),
         (2, "Q", &mut b.q, 0.2..=10.0),
     ] {
         let edges = [
@@ -518,7 +535,7 @@ fn editor(ui: &mut Ui, r: Rect, eq: &mut Eq, s: f32, fine: bool) {
         let size = vec2(if j == 2 { 62. } else { 99. }, 28.) * s;
         let rect = Rect::from_center_size(pos2(left + step - size.x / 2. - 10. * s, y), size);
         let track = Rect::from_min_max(
-            pos2(left + [97., 60., 39.][j] * s, y - 15. * s),
+            pos2(left + [97., 91., 39.][j] * s, y - 15. * s),
             pos2(rect.left() - 12. * s, y + 15. * s),
         );
         let resp = ui
@@ -588,7 +605,7 @@ fn editor(ui: &mut Ui, r: Rect, eq: &mut Eq, s: f32, fine: bool) {
                     .speed(speed)
                     .range(range)
                     .fixed_decimals(j)
-                    .suffix([" Hz", " dB", ""][j])
+                    .suffix([tr(" Hz", " Гц"), tr(" dB", " дБ"), ""][j])
                     .custom_formatter(move |v, _| match j {
                         0 => format!("{v:.0}"),
                         1 if v.abs() < 0.05 => "0.0".into(),
@@ -690,7 +707,7 @@ pub fn bank(ui: &mut Ui, r: Rect, app: &mut App, s: f32) {
         label(
             &p,
             pos2(r.left() + width / 2., r.center().y),
-            "No bands",
+            tr("No bands", "Нет полос"),
             15. * s,
             pal.muted,
         );
@@ -758,16 +775,16 @@ pub fn bank(ui: &mut Ui, r: Rect, app: &mut App, s: f32) {
         let name = band.map_or_else(
             || {
                 if mic {
-                    "Mic Out".into()
+                    tr("Mic Out", "Выход").into()
                 } else {
-                    "Master".into()
+                    tr("Master", "Мастер").into()
                 }
             },
             |b| {
                 if b.hz >= 1000. {
-                    format!("{} kHz", (b.hz / 10.).round() / 100.)
+                    format!("{} {}", (b.hz / 10.).round() / 100., tr("kHz", "кГц"))
                 } else {
-                    format!("{} Hz", b.hz.round())
+                    format!("{}{}", b.hz.round(), tr(" Hz", " Гц"))
                 }
             },
         );
@@ -827,24 +844,28 @@ pub fn bank(ui: &mut Ui, r: Rect, app: &mut App, s: f32) {
             id.with(("reset-gain", i)),
             readout,
             if master {
-                "Reset master to 100%"
+                tr("Reset master to 100%", "Вернуть общую громкость к 100%")
             } else {
-                "Reset gain to 0 dB"
+                tr("Reset gain to 0 dB", "Вернуть усиление к 0 дБ")
             },
             band.map_or(eq.settings.master == 1., |b| b.gain.abs() < 0.05),
             s,
         );
         let mut reset_gain = reset || response.double_clicked();
         response.context_menu(|ui| {
-            if !master && ui.button("Reset gain to 0 dB").clicked() {
+            if !master
+                && ui
+                    .button(tr("Reset gain to 0 dB", "Вернуть усиление к 0 дБ"))
+                    .clicked()
+            {
                 reset_gain = true;
                 ui.close();
             }
             if ui
                 .button(if master {
-                    "Reset master to 100%"
+                    tr("Reset master to 100%", "Вернуть общую громкость к 100%")
                 } else {
-                    "Reset entire band"
+                    tr("Reset entire band", "Сбросить все параметры полосы")
                 })
                 .clicked()
             {
@@ -865,11 +886,11 @@ pub fn bank(ui: &mut Ui, r: Rect, app: &mut App, s: f32) {
                 || format!("{:.0}%", 100. * t),
                 |b| {
                     if !b.enabled {
-                        "Off".into()
+                        tr("Off", "Выкл.").into()
                     } else if b.gain.abs() < 0.05 {
-                        "0 dB".into()
+                        tr("0 dB", "0 дБ").into()
                     } else {
-                        format!("{:+.1} dB", b.gain)
+                        format!("{:+.1}{}", b.gain, tr(" dB", " дБ"))
                     }
                 },
             ),
@@ -924,9 +945,9 @@ pub fn bank(ui: &mut Ui, r: Rect, app: &mut App, s: f32) {
                 if eq.picked[i] || (v - t).abs() <= 0.015 {
                     "MIDI"
                 } else if v < t {
-                    "Up"
+                    tr("Up", "Вверх")
                 } else {
-                    "Down"
+                    tr("Down", "Вниз")
                 },
                 v * 100.
             )
@@ -1124,7 +1145,10 @@ mod tests {
         let empty = pos2(250., 110.);
         gesture(&ctx, &mut eq, PointerButton::Primary, empty, empty);
         assert_eq!(eq.settings.bands.len(), 2);
-        for (caption, expected) in [("Fader 2", Some(1)), ("Unassigned", None)] {
+        for (caption, expected) in [
+            (tr("Fader 2", "Фейдер 2"), Some(1)),
+            (tr("Unassigned", "Не назначен"), None),
+        ] {
             gesture(&ctx, &mut eq, PointerButton::Primary, menu, menu);
             let out = graph_frame(&ctx, &mut eq, vec![]);
             let option = out

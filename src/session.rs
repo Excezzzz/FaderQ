@@ -112,6 +112,7 @@ impl Snapshot {
     }
 }
 pub struct Session {
+    pub notices: crate::notices::Center,
     pub mic_fx: bool,
     pub mic_channel: crate::output::MicChannel,
     pub prefs: Preferences,
@@ -131,7 +132,6 @@ pub struct Session {
     pub profiles: Vec<String>,
     pub active: String,
     pub draft: String,
-    pub delete_profile: Option<String>,
     pub settings_tab: usize,
     pub meters: crate::meter::Meters,
     pub analyzer: crate::spectrum::Analyzer,
@@ -149,6 +149,7 @@ impl Default for Session {
             no_midi: false,
             next_audio: Instant::now(),
             audio_error: String::new(),
+            notices: Default::default(),
             preview: Default::default(),
             root: None,
             last: None,
@@ -158,7 +159,6 @@ impl Default for Session {
             profiles: vec![],
             active: "Default".into(),
             draft: String::new(),
-            delete_profile: None,
             settings_tab: 0,
             meters: Default::default(),
             analyzer: Default::default(),
@@ -363,7 +363,12 @@ impl App {
     }
     pub fn switch_profile(&mut self, name: &str) -> Result<(), String> {
         self.persist()?;
-        self.activate(name, false)
+        self.activate(name, false)?;
+        self.session.notices.info(format!(
+            "{} · {name}",
+            crate::i18n::t("Profile loaded", "Профиль загружен")
+        ));
+        Ok(())
     }
     pub fn edit_profile(&mut self, action: &str, name: &str) -> Result<(), String> {
         let name = name.trim();
@@ -425,6 +430,13 @@ impl App {
         if action != "Delete" {
             self.session.active = name.into();
         }
+        let event = match action {
+            "Delete" => crate::i18n::t("Profile deleted", "Профиль удалён"),
+            "Rename" => crate::i18n::t("Profile renamed", "Профиль переименован"),
+            "Duplicate" => crate::i18n::t("Profile copied", "Профиль скопирован"),
+            _ => crate::i18n::t("Profile created", "Профиль создан"),
+        };
+        self.session.notices.info(format!("{event} · {name}"));
         self.refresh_profiles()
     }
     fn persist(&mut self) -> Result<(), String> {

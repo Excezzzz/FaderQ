@@ -1,3 +1,4 @@
+use crate::i18n::t;
 // Settings controls share a fixed label edge and a right-aligned value edge.
 use crate::{App, Source, theme};
 use eframe::egui::*;
@@ -151,12 +152,28 @@ fn motion_speed(ui: &mut Ui, s: f32, speed: &mut u16) {
     if previous != *speed {
         ui.ctx().request_repaint();
     }
-    resp.widget_info(|| WidgetInfo::slider(ui.is_enabled(), *speed as f64, "Animation speed (%)"));
+    resp.widget_info(|| {
+        WidgetInfo::slider(
+            ui.is_enabled(),
+            *speed as f64,
+            t("Animation speed (%)", "Скорость (%)"),
+        )
+    });
     reset.widget_info(|| {
-        WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), "Reset animation speed")
+        WidgetInfo::labeled(
+            WidgetType::Button,
+            ui.is_enabled(),
+            t("Reset animation speed", "Сбросить скорость"),
+        )
     });
     let p = ui.painter().clone();
-    caption(ui, r.left_center(), "Animation speed", 15. * s, pal.fg);
+    caption(
+        ui,
+        r.left_center(),
+        t("Animation speed", "Скорость"),
+        15. * s,
+        pal.fg,
+    );
     let value = theme::glide(ui.ctx(), id, (*speed).clamp(50, 200) as f32, resp.dragged());
     let x = remap(value, 50.0..=200.0, track.x_range());
     let y = track.center().y;
@@ -193,7 +210,11 @@ fn motion_speed(ui: &mut Ui, s: f32, speed: &mut u16) {
         .interact(demo, id.with("preview"), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
     preview.widget_info(|| {
-        WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), "Preview animation")
+        WidgetInfo::labeled(
+            WidgetType::Button,
+            ui.is_enabled(),
+            t("Preview animation", "Просмотр анимации"),
+        )
     });
     let key = preview.id.with("side");
     let mut right = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
@@ -205,7 +226,7 @@ fn motion_speed(ui: &mut Ui, s: f32, speed: &mut u16) {
     caption(
         ui,
         demo.left_center(),
-        "Preview motion",
+        crate::i18n::t("Preview motion", "Анимация"),
         13. * s,
         if preview.hovered() || preview.has_focus() {
             pal.accent
@@ -233,28 +254,61 @@ pub fn general(ui: &mut Ui, app: &mut App, s: f32) {
     ui.spacing_mut().item_spacing.x = 76. * s;
     ui.columns(2, |cols| {
         let ui = &mut cols[0];
-        section(ui, s, "Appearance");
+        section(ui, s, t("Appearance", "Оформление"));
         let prefs = &mut app.session.prefs;
-        choice(ui, s, "Theme", ["Dark", "Light"], &mut prefs.light);
-        choice(ui, s, "Layout", ["Standard", "Compact"], &mut prefs.compact);
-        crate::color_picker::show(ui, &mut prefs.accent, s);
-        section(ui, s, "Level meters");
+        let mut russian = crate::i18n::ru();
         choice(
             ui,
             s,
-            "Display",
-            ["Segmented", "Continuous"],
+            t("Language", "Язык"),
+            ["English", "Русский"],
+            &mut russian,
+        );
+        if russian != crate::i18n::ru() {
+            crate::i18n::set_ru(russian);
+            ui.ctx().request_repaint();
+        }
+        choice(
+            ui,
+            s,
+            t("Theme", "Тема"),
+            [t("Dark", "Тёмная"), t("Light", "Светлая")],
+            &mut prefs.light,
+        );
+        choice(
+            ui,
+            s,
+            t("Layout", "Вид"),
+            [t("Standard", "Обычный"), t("Compact", "Компактный")],
+            &mut prefs.compact,
+        );
+        crate::color_picker::show(ui, &mut prefs.accent, s);
+        section(ui, s, t("Level meters", "Индикаторы уровня"));
+        choice(
+            ui,
+            s,
+            t("Display", "Шкала"),
+            [t("Segmented", "Сегменты"), t("Continuous", "Сплошная")],
             &mut prefs.continuous_meters,
         );
         toggle(
             ui,
             s,
-            "Peak hold",
-            "Hold the highest peak for 700 ms.",
+            t("Peak hold", "Пиковый уровень"),
+            t(
+                "Hold the highest peak for 700 ms.",
+                "Показывать максимальный пик 700 мс.",
+            ),
             &mut prefs.peak_hold,
         );
         let preview = row(ui, 37., s);
-        caption(ui, preview.left_center(), "Preview", 13. * s, pal.muted);
+        caption(
+            ui,
+            preview.left_center(),
+            t("Preview", "Пример"),
+            13. * s,
+            pal.muted,
+        );
         for (dy, level) in [(-6., -13.), (6., -21.)] {
             let rail = Rect::from_center_size(
                 preview.right_center() + vec2(-111., dy) * s,
@@ -262,39 +316,56 @@ pub fn general(ui: &mut Ui, app: &mut App, s: f32) {
             );
             crate::panel::meter_rail(ui.painter(), rail, s, level, level + 9., prefs);
         }
+        section(ui, s, t("Updates", "Обновления"));
+        ui.spacing_mut().item_spacing.x = 8. * s;
+        ui.add_enabled_ui(!matches!(app.source, Source::Replay(_)), |ui| {
+            app.session.notices.updates(ui)
+        });
         let ui = &mut cols[1];
-        section(ui, s, "Startup");
+        section(ui, s, t("Startup", "Запуск"));
         let live = !matches!(app.source, Source::Replay(_));
         ui.add_enabled_ui(live, |ui| {
             toggle(
                 ui,
                 s,
-                "Run in background",
-                "Keep audio processing active when the window closes.",
+                t("Run in background", "Фоновая работа"),
+                t(
+                    "Keep audio processing active when the window closes.",
+                    "Обрабатывать звук при закрытом окне.",
+                ),
                 &mut app.session.prefs.background,
             );
             let mut start = app.session.autostart;
             if toggle(
                 ui,
                 s,
-                "Launch at login",
-                "Start in the tray when you sign in.",
+                t("Launch at login", "Автозапуск"),
+                t(
+                    "Start in the tray when you sign in.",
+                    "Запускать в трее при входе в систему.",
+                ),
                 &mut start,
             ) && let Err(e) = app.session.autostart(start)
             {
                 app.error = e.to_string();
             }
         });
-        section(ui, s, "Control");
+        section(ui, s, t("Control", "Управление"));
         ui.add_enabled_ui(live && !app.session.no_midi, |ui| {
             if toggle(
                 ui,
                 s,
-                "MIDI control",
+                t("MIDI control", "Управление по MIDI"),
                 if app.session.no_midi {
-                    "Disabled by --no-midi for this session."
+                    t(
+                        "Disabled by --no-midi for this session.",
+                        "Отключено параметром --no-midi.",
+                    )
                 } else {
-                    "Connect automatically when a controller is available."
+                    t(
+                        "Connect automatically when a controller is available.",
+                        "Автоматически подключать контроллер.",
+                    )
                 },
                 &mut app.session.prefs.midi,
             ) {
@@ -304,32 +375,26 @@ pub fn general(ui: &mut Ui, app: &mut App, s: f32) {
         toggle(
             ui,
             s,
-            "Fine adjustment",
-            "Drag at 10% speed. Hold Shift to invert.",
+            t("Fine adjustment", "Точная настройка"),
+            t(
+                "Drag at 10% speed. Hold Shift to invert.",
+                "Скорость 10 %. Shift меняет режим.",
+            ),
             &mut app.session.prefs.fine,
         );
-        section(ui, s, "Motion");
+        section(ui, s, t("Motion", "Анимация"));
         toggle(
             ui,
             s,
-            "Reduce motion",
-            "Skip transitions and keep meters live.",
+            t("Reduce motion", "Уменьшить движение"),
+            t(
+                "Skip transitions and keep meters live.",
+                "Отключить переходы, оставить индикаторы.",
+            ),
             &mut app.session.prefs.reduced_motion,
         );
         ui.add_enabled_ui(!app.session.prefs.reduced_motion, |ui| {
             motion_speed(ui, s, &mut app.session.prefs.motion_speed);
         });
-        let r = row(ui, 68., s);
-        caption(
-            ui,
-            r.left_center(),
-            if live {
-                concat!("FaderQ   /   ", env!("CARGO_PKG_VERSION"))
-            } else {
-                "Demo mode   /   Startup and MIDI unavailable"
-            },
-            12.5 * s,
-            pal.muted,
-        );
     });
 }

@@ -1,4 +1,5 @@
 //! Core Audio objects stay in one MTA worker. The UI only sees owned data.
+use crate::i18n::t;
 use std::{
     path::Path,
     ptr::null,
@@ -90,14 +91,26 @@ impl Audio {
                 let publish = |snapshot| *output.lock().unwrap() = Arc::new(snapshot);
                 if let Err(error) = run(receiver, publish) {
                     publish(Snapshot {
-                        error: Some(format!("Core Audio initialization failed ({error})")),
+                        error: Some(format!(
+                            "{} ({error})",
+                            t(
+                                "Core Audio initialization failed",
+                                "Не удалось запустить Core Audio"
+                            )
+                        )),
                         ..Snapshot::default()
                     });
                 }
             })
             .map_err(|error| {
                 *latest.lock().unwrap() = Arc::new(Snapshot {
-                    error: Some(format!("Cannot start audio worker ({error})")),
+                    error: Some(format!(
+                        "{} ({error})",
+                        t(
+                            "Cannot start audio worker",
+                            "Не удалось запустить поток обработки звука"
+                        )
+                    )),
                     ..Snapshot::default()
                 });
             })
@@ -173,7 +186,14 @@ fn run(commands: mpsc::Receiver<(String, Change)>, publish: impl Fn(Snapshot)) -
                     if let Some(strip) = mixer.strips.iter().find(|strip| strip.id == id)
                         && let Err(error) = strip.apply(change)
                     {
-                        mixer.error = Some(format!("Cannot adjust {} ({error})", strip.name));
+                        mixer.error = Some(format!(
+                            "{} · {} ({error})",
+                            t(
+                                "Cannot adjust channel",
+                                "Не удалось изменить параметры канала"
+                            ),
+                            strip.name
+                        ));
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
@@ -199,12 +219,24 @@ impl Mixer {
             match unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) } {
                 Ok(devices) => devices,
                 Err(error) => {
-                    mixer.error = Some(format!("Cannot list audio devices ({error})"));
+                    mixer.error = Some(format!(
+                        "{} ({error})",
+                        t(
+                            "Cannot list audio devices",
+                            "Не удалось получить список аудиоустройств"
+                        )
+                    ));
                     return mixer;
                 }
             };
         if let Err(error) = mixer.endpoint(&devices, eRender) {
-            mixer.error = Some(format!("Cannot refresh playback controls ({error})"));
+            mixer.error = Some(format!(
+                "{} ({error})",
+                t(
+                    "Cannot refresh playback controls",
+                    "Не удалось обновить параметры воспроизведения"
+                )
+            ));
         }
         // Capture is optional, including on machines with no microphone.
         let _ = mixer.endpoint(&devices, eCapture);
@@ -223,9 +255,9 @@ impl Mixer {
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| {
                     if flow == eRender {
-                        "Master"
+                        t("Master", "Мастер")
                     } else {
-                        "Microphone"
+                        t("Microphone", "Микрофон")
                     }
                     .into()
                 });
@@ -291,14 +323,14 @@ impl Strip {
             let id = take_string(info.GetSessionInstanceIdentifier()?);
             let pid = info.GetProcessId().unwrap_or_default();
             let name = if info.IsSystemSoundsSession() == S_OK {
-                "System Sounds".into()
+                t("System Sounds", "Системные звуки").into()
             } else {
                 info.GetDisplayName()
                     .ok()
                     .map(|s| take_string(s))
                     .filter(|s| !s.trim().is_empty() && !s.starts_with('@'))
                     .or_else(|| process_name(pid))
-                    .unwrap_or_else(|| format!("Application {pid}"))
+                    .unwrap_or_else(|| format!("{} {pid}", t("Application", "Приложение")))
             };
             Ok(Self {
                 id: format!("session:{id}"),

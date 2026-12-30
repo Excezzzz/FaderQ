@@ -9,7 +9,7 @@ static int render(jack_nframes_t n, void *arg) {
     for (int i = 0; i < 2; i++) {
         float *samples = jack_port_get_buffer(ports[i], n);
         for (jack_nframes_t j = 0; j < n; j++)
-            samples[j] = 0.05f;
+            samples[j] = i ? -0.05f : 0.05f;
     }
     return 0;
 }

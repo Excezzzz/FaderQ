@@ -22,6 +22,7 @@ mod effects;
 #[cfg(target_os = "linux")]
 mod eq;
 mod eyedropper;
+mod i18n;
 mod icons;
 mod identity;
 mod input;
@@ -33,6 +34,7 @@ mod meter;
 mod midi;
 #[cfg(target_os = "linux")]
 mod mixer;
+mod notices;
 #[cfg(target_os = "linux")]
 mod output;
 #[cfg(target_os = "linux")]
@@ -67,6 +69,7 @@ mod tray;
 #[cfg(windows)]
 #[path = "windows/ui.rs"]
 mod ui;
+mod updater;
 mod zoom;
 
 #[cfg(windows)]
@@ -74,6 +77,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Some(_instance) = tray::single_instance()? else {
         return Ok(());
     };
+    i18n::init(false);
     ui::run()?;
     Ok(())
 }
@@ -489,10 +493,15 @@ impl App {
                     packets.push(data.to_vec());
                     self.next = now + Duration::from_millis(55);
                 }
-                self.status = if queue.is_empty() {
-                    "Replay complete"
+                self.status = if queue.is_empty() && self.state.count == 0 && packets.is_empty() {
+                    i18n::t(
+                        "Demo · MIDI and audio disabled",
+                        "Деморежим · MIDI и звук отключены",
+                    )
+                } else if queue.is_empty() {
+                    i18n::t("Replay complete", "Повтор завершён")
                 } else {
-                    "Replay • simulated timing"
+                    i18n::t("Replay • simulated timing", "Повтор событий MIDI")
                 }
                 .into();
             }
@@ -602,6 +611,19 @@ impl App {
         }
         panel::show(ctx, self);
         self.sync_audio(ctx);
+        self.session.quit |= self.session.notices.show(ctx);
+        match self.session.notices.accepted.take() {
+            Some(notices::Action::Delete(name)) => {
+                if let Err(e) = self.edit_profile("Delete", &name) {
+                    self.session.notices.error(e);
+                }
+            }
+            Some(notices::Action::Purge) => {
+                self.transport.purge_on_exit = true;
+                self.session.quit = true;
+            }
+            _ => {}
+        }
     }
     fn sync_audio(&mut self, ctx: &egui::Context) {
         self.save_session(false);
@@ -630,6 +652,57 @@ impl App {
                 }
             }
         }
+        use i18n::t;
+        let center = &mut self.session.notices;
+        if !self.error.is_empty() {
+            center.error(std::mem::take(&mut self.error));
+        }
+        center.track("audio", &self.session.audio_error, true);
+        center.track("mix", &self.mix.error, true);
+        center.track_warning(
+            "analyzer",
+            if self.session.analyzer.retrying() {
+                t(
+                    "Spectrum unavailable · Reconnecting…",
+                    "Спектр недоступен · Переподключение…",
+                )
+            } else {
+                ""
+            },
+        );
+        let route = self
+            .output
+            .as_ref()
+            .and_then(|o| o.routes.as_ref())
+            .map_or("", |r| r.status.as_str());
+        center.track("route", route, false);
+        center.track(
+            "midi",
+            if self.session.prefs.midi && !self.session.no_midi {
+                &self.status
+            } else {
+                ""
+            },
+            false,
+        );
+        center.track(
+            "mic",
+            if self.mic_output.is_some() {
+                t("FaderQ Mic is active", "Микрофон FaderQ включён")
+            } else {
+                ""
+            },
+            false,
+        );
+        center.track(
+            "preview",
+            if self.session.preview.active() {
+                t("Microphone preview", "Проверка микрофона")
+            } else {
+                ""
+            },
+            false,
+        );
     }
 }
 #[cfg(target_os = "linux")]
@@ -702,6 +775,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         status: String::new(),
         next: Instant::now(),
     };
+    i18n::init(!matches!(app.source, Source::Device(_)));
     if let Err(e) = app.load_session() {
         eprintln!("{e}");
         return Err(std::io::Error::other(e).into());
@@ -713,6 +787,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.mode = mode;
     }
     app.session.no_midi = no_midi;
+    if matches!(app.source, Source::Device(_)) {
+        app.session.notices.start();
+    }
 
     if demo {
         app.eq.preset(&[2., 4.5, -1.5, -4., 1.5, 3., -2., 4.]);
@@ -725,6 +802,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "--mixer" => app.mode = Mode::Mix,
                 "--mic" => app.mode = Mode::Mic,
                 "--effects" => app.mode = Mode::Effects,
+                "--ru" => i18n::set_ru(true),
+                "--en" => i18n::set_ru(false),
                 "--voice" => {
                     app.mode = Mode::Effects;
                     app.session.mic_fx = true;
@@ -745,7 +824,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     use winit::platform::run_on_demand::EventLoopExtRunOnDemand;
     let mut events =
         winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event().build()?;
-    let jack = matches!(engine.borrow().app.source, Source::Device(_)).then(jack::Bridge::start);
     let _tray = matches!(engine.borrow().app.source, Source::Device(_)).then(tray::start);
     loop {
         if engine.borrow().background {
@@ -799,7 +877,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         engine.borrow_mut().closed();
     }
     let purge = engine.borrow().app.transport.purge_on_exit;
-    drop(jack);
     drop(engine);
     if purge {
         runtime::clear_profiles()?;

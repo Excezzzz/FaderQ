@@ -5,7 +5,7 @@ pkgdesc='FaderQ by Maltronic — application mixer and parametric EQ for PipeWir
 arch=('x86_64')
 license=('AGPL-3.0-only')
 url='https://github.com/Excezzzz/FaderQ'
-depends=('rnnoise>=1:0.2' 'playerctl' 'alsa-lib' 'libpipewire' 'pipewire-audio' 'pipewire-pulse' 'libpulse' 'wireplumber' 'libxkbcommon' 'libglvnd' 'wayland' 'libx11' 'libxcb')
+depends=('curl' 'ca-certificates' 'rnnoise>=1:0.2' 'playerctl' 'alsa-lib' 'libpipewire' 'pipewire-audio' 'pipewire-pulse' 'libpulse' 'wireplumber' 'libxkbcommon' 'libglvnd' 'wayland' 'libx11' 'libxcb')
 optdepends=('noto-fonts: Noto Sans interface typeface')
 options=('!strip' '!debug')
 package() {

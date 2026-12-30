@@ -1,5 +1,9 @@
 //! Global bindings for fresh, live Note On events. The caller handles releases and repeats.
-use crate::theme;
+use crate::{
+    i18n::{ru, t},
+    notices::post,
+    theme,
+};
 use eframe::egui::{self, Button, FontId, RichText, TextEdit, Ui, vec2};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -24,12 +28,12 @@ enum Action {
 impl Action {
     fn label(&self) -> &'static str {
         match self {
-            Self::Off => "Unassigned",
-            Self::Previous => "Previous track",
-            Self::Next => "Next track",
-            Self::Stop => "Stop",
-            Self::PlayPause => "Play / Pause",
-            Self::Command(_) => "System command",
+            Self::Off => t("Unassigned", "Не назначено"),
+            Self::Previous => t("Previous track", "Предыдущий трек"),
+            Self::Next => t("Next track", "Следующий трек"),
+            Self::Stop => t("Stop", "Стоп"),
+            Self::PlayPause => t("Play / Pause", "Пуск / пауза"),
+            Self::Command(_) => t("System command", "Системная команда"),
         }
     }
 
@@ -97,6 +101,16 @@ struct Capabilities {
 }
 
 impl Player {
+    fn label(&self) -> String {
+        let status = match self.status.as_str() {
+            "Playing" => t("Playing", "Воспроизведение"),
+            "Paused" => t("Paused", "Пауза"),
+            "Stopped" => t("Stopped", "Остановлено"),
+            other => other,
+        };
+        format!("{} · {status}", self.name)
+    }
+
     fn supports(&self, action: &Action) -> bool {
         let Some(caps) = &self.caps else { return true };
         caps.control
@@ -140,7 +154,11 @@ fn selected<'a>(players: &'a [Player], name: &str) -> Option<&'a Player> {
 // LC_ALL keeps playerctl diagnostics stable across desktop locales.
 fn invoke(program: &str, args: &[&str], limit: Duration) -> Result<std::process::Output, String> {
     if limit.is_zero() {
-        return Err("Media control timed out. Check the player and refresh.".into());
+        return Err(t(
+            "Media control timed out. Check the player and refresh.",
+            "Время ожидания истекло. Проверьте плеер и обновите список.",
+        )
+        .into());
     }
     let out = Command::new("timeout")
         .arg("--kill-after=0.1s")
@@ -150,14 +168,26 @@ fn invoke(program: &str, args: &[&str], limit: Duration) -> Result<std::process:
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("Could not run timeout ({e}). Check coreutils and PATH."))?;
+        .map_err(|e| {
+            if ru() {
+                format!("Не удалось запустить timeout ({e}). Проверьте coreutils и PATH.")
+            } else {
+                format!("Could not run timeout ({e}). Check coreutils and PATH.")
+            }
+        })?;
     match out.status.code() {
-        Some(124 | 137) => Err(format!(
-            "{program} timed out. Check the player and desktop session."
-        )),
-        Some(126 | 127) => Err(format!(
-            "Could not start {program}. Check that it is installed and on PATH."
-        )),
+        Some(124 | 137) => Err(if ru() {
+            format!("Время ожидания {program} истекло. Проверьте плеер и сеанс рабочего стола.")
+        } else {
+            format!("{program} timed out. Check the player and desktop session.")
+        }),
+        Some(126 | 127) => Err(if ru() {
+            format!(
+                "Не удалось запустить {program}. Проверьте установку программы и переменную PATH."
+            )
+        } else {
+            format!("Could not start {program}. Check that it is installed and on PATH.")
+        }),
         _ => Ok(out),
     }
 }
@@ -218,9 +248,11 @@ fn inspect(name: &str, until: Instant) -> Result<Player, String> {
         PROBE.min(remaining),
     )?;
     if !out.status.success() {
-        return Err(format!(
-            "Could not read {name}. Open the player and refresh."
-        ));
+        return Err(if ru() {
+            format!("Не удалось получить данные {name}. Откройте плеер и обновите список.")
+        } else {
+            format!("Could not read {name}. Open the player and refresh.")
+        });
     }
     Ok(Player {
         name: name.into(),
@@ -239,7 +271,11 @@ fn discover(target: &str, deadline: Instant) -> Result<Vec<Player>, String> {
     if !list.status.success()
         || String::from_utf8_lossy(&list.stderr).contains("unable to list player names")
     {
-        return Err("Could not list players. Check the desktop D-Bus session.".into());
+        return Err(t(
+            "Could not list players. Check the desktop D-Bus session.",
+            "Не удалось получить список плееров. Проверьте сеанс D-Bus рабочего стола.",
+        )
+        .into());
     }
     let mut players = Vec::new();
     let mut failure = None;
@@ -251,8 +287,13 @@ fn discover(target: &str, deadline: Instant) -> Result<Vec<Player>, String> {
     let accepts = matching(target, names.clone());
     for name in names.filter(|name| accepts(name)) {
         if Instant::now() >= until {
-            failure =
-                Some("Player discovery timed out. Refresh or choose a specific player.".into());
+            failure = Some(
+                t(
+                    "Player discovery timed out. Refresh or choose a specific player.",
+                    "Время поиска истекло. Обновите список или выберите плеер вручную.",
+                )
+                .into(),
+            );
             break;
         }
         match inspect(name, until) {
@@ -271,17 +312,32 @@ fn discover(target: &str, deadline: Instant) -> Result<Vec<Player>, String> {
 
 fn unavailable(name: &str) -> String {
     if name.is_empty() {
-        "No MPRIS players found. Start playback in a media app and refresh.".into()
+        t(
+            "No MPRIS players found. Start playback in a media app and refresh.",
+            "Плееры MPRIS не найдены. Запустите воспроизведение и обновите список.",
+        )
+        .into()
+    } else if ru() {
+        format!(
+            "Плеер {name} недоступен. Откройте его или выберите «Авто» в настройках назначений."
+        )
     } else {
         format!("{name} is unavailable. Open it or choose Auto in Bindings.")
     }
 }
 
 fn unsupported(name: &str, action: &Action) -> String {
-    format!(
-        "{name} does not support {} right now. Try another track or player.",
-        action.label()
-    )
+    if ru() {
+        format!(
+            "Плеер {name} сейчас не поддерживает действие «{}». Попробуйте другой трек или плеер.",
+            action.label()
+        )
+    } else {
+        format!(
+            "{name} does not support {} right now. Try another track or player.",
+            action.label()
+        )
+    }
 }
 
 fn send_media(action: &Action, name: &str) -> Result<(), String> {
@@ -301,7 +357,11 @@ fn send_media(action: &Action, name: &str) -> Result<(), String> {
                 continue;
             }
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                return Err("Media control timed out. Refresh and check the player.".into());
+                return Err(t(
+                    "Media control timed out. Refresh and check the player.",
+                    "Время ожидания истекло. Обновите список и проверьте плеер.",
+                )
+                .into());
             };
             let limit = remaining.min(Duration::from_secs(1));
             // Address the exact bus name, even if an app has several instances.
@@ -322,8 +382,16 @@ fn send_media(action: &Action, name: &str) -> Result<(), String> {
             } else {
                 invoke("playerctl", &[&format!("--player={id}"), verb], limit)
             };
-            let out =
-                result.map_err(|e| format!("{} on {id} was not confirmed. {e}", action.label()))?;
+            let out = result.map_err(|e| {
+                if ru() {
+                    format!(
+                        "Плеер {id} не подтвердил действие «{}». {e}",
+                        action.label()
+                    )
+                } else {
+                    format!("{} on {id} was not confirmed. {e}", action.label())
+                }
+            })?;
             if out.status.success() {
                 return Ok(());
             }
@@ -342,10 +410,17 @@ fn send_media(action: &Action, name: &str) -> Result<(), String> {
             if err.contains("Not supported") || err.contains("Unknown method") {
                 return Err(unsupported(id, action));
             }
-            return Err(format!(
-                "{} failed on {id}. Check the playback session and refresh.",
-                action.label()
-            ));
+            return Err(if ru() {
+                format!(
+                    "Не удалось выполнить действие «{}» в {id}. Проверьте воспроизведение и обновите список.",
+                    action.label()
+                )
+            } else {
+                format!(
+                    "{} failed on {id}. Check the playback session and refresh.",
+                    action.label()
+                )
+            });
         }
         return Err(unsupported(&first.name, action));
     }
@@ -434,7 +509,9 @@ impl Worker {
 // and run for hours, so reap those children independently of media playback.
 fn run(input: mpsc::Receiver<Job>, report: mpsc::Sender<Event>) {
     let mut children = Vec::<Child>::new();
-    let error = |message| {
+    // Transport commands also run while the settings UI is closed.
+    let error = |message: String| {
+        post(message.as_str(), true);
         let _ = report.send(Event::Done(Err(message)));
     };
     loop {
@@ -442,12 +519,20 @@ fn run(input: mpsc::Receiver<Job>, report: mpsc::Sender<Event>) {
             Ok(None) => true,
             Ok(Some(status)) => {
                 if !status.success() {
-                    error(format!("System command failed ({status})."));
+                    error(if ru() {
+                        format!("Системная команда завершилась с ошибкой ({status}).")
+                    } else {
+                        format!("System command failed ({status}).")
+                    });
                 }
                 false
             }
             Err(e) => {
-                error(format!("Could not check system command ({e})."));
+                error(if ru() {
+                    format!("Не удалось проверить состояние системной команды ({e}).")
+                } else {
+                    format!("Could not check system command ({e}).")
+                });
                 false
             }
         });
@@ -468,11 +553,20 @@ fn run(input: mpsc::Receiver<Job>, report: mpsc::Sender<Event>) {
                     Instant::now() + Duration::from_secs(2),
                 )));
             }
-            Job::Media(action, player) => {
-                let _ = report.send(Event::Done(send_media(&action, &player)));
-            }
+            Job::Media(action, player) => match send_media(&action, &player) {
+                Err(message) => error(message),
+                Ok(()) => {
+                    let _ = report.send(Event::Done(Ok(())));
+                }
+            },
             Job::Shell(_) if children.len() >= 8 => {
-                error("Eight system commands are still running. Press ignored.".into());
+                error(
+                    t(
+                        "Eight system commands are still running. Press ignored.",
+                        "Уже выполняются восемь системных команд. Нажатие пропущено.",
+                    )
+                    .into(),
+                );
             }
             Job::Shell(text) => {
                 match Command::new("/bin/sh")
@@ -484,7 +578,11 @@ fn run(input: mpsc::Receiver<Job>, report: mpsc::Sender<Event>) {
                     .spawn()
                 {
                     Ok(child) => children.push(child),
-                    Err(e) => error(format!("Could not start system command ({e}).")),
+                    Err(e) => error(if ru() {
+                        format!("Не удалось запустить системную команду ({e}).")
+                    } else {
+                        format!("Could not start system command ({e}).")
+                    }),
                 }
             }
         }
@@ -513,7 +611,6 @@ impl Controller {
     pub fn cancel_learn(&mut self) {
         self.learn_until = None;
     }
-    /// Returns true if the press should bypass mode and mixer shortcuts.
     pub fn media(&mut self, bindings: &Bindings, label: &str) {
         let action = match label {
             "PLAY" => Action::PlayPause,
@@ -522,20 +619,26 @@ impl Controller {
             "FF" => Action::Next,
             _ => return,
         };
-        self.poll();
+        self.poll(&bindings.player);
         if let Some(job) = action.job(&bindings.player) {
             self.enqueue(job);
         }
     }
 
+    fn learning(&mut self) -> bool {
+        if self.learn_until.is_some_and(|end| Instant::now() >= end) {
+            self.cancel_learn();
+            post(t("Learn timed out", "Время обучения истекло"), true);
+        }
+        self.learn_until.is_some()
+    }
+
+    /// Returns true if the press should bypass mode and mixer shortcuts.
     pub fn press(&mut self, bindings: &mut Bindings, channel: u8, note: u8) -> bool {
         let key = (channel, note);
         let button = bindings.buttons.iter().find(|b| b.key == key);
-        if self
-            .learn_until
-            .take()
-            .is_some_and(|end| Instant::now() < end)
-        {
+        if self.learning() {
+            self.cancel_learn();
             if button.is_none() {
                 bindings.buttons.push(Binding {
                     key,
@@ -549,17 +652,31 @@ impl Controller {
         let Some(job) = button.and_then(|b| b.action.job(&bindings.player)) else {
             return false;
         };
-        self.poll();
+        self.poll(&bindings.player);
         self.error = None;
         self.enqueue(job);
         true
     }
 
-    fn poll(&mut self) {
+    fn poll(&mut self, saved: &str) {
         if let Some(worker) = &self.worker {
             for event in worker.events.try_iter() {
                 match event {
                     Event::Players(result) => {
+                        let name = target(saved);
+                        // A failed command triggers a refresh. Don't repeat its notice.
+                        let notice = match &result {
+                            Err(message) => Some((message.clone(), true)),
+                            Ok(players) if selected(players, name).is_none() => {
+                                Some((unavailable(name), false))
+                            }
+                            _ => None,
+                        };
+                        if let Some((message, error)) = notice
+                            && self.error.take().as_ref() != Some(&message)
+                        {
+                            post(message, error);
+                        }
                         self.players = Some(result);
                         self.refreshing = false;
                     }
@@ -572,26 +689,45 @@ impl Controller {
         }
     }
 
+    fn report_error(&mut self, message: String) {
+        post(message.as_str(), true);
+        self.error = Some(message);
+    }
+
     fn enqueue(&mut self, job: Job) -> bool {
         let worker = match &self.worker {
             Some(worker) => worker,
             None => match Worker::start() {
                 Ok(worker) => self.worker.insert(worker),
                 Err(e) => {
-                    self.error = Some(format!("Could not start media controls ({e})."));
+                    self.report_error(if ru() {
+                        format!("Не удалось запустить управление плеером ({e}).")
+                    } else {
+                        format!("Could not start media controls ({e}).")
+                    });
                     return false;
                 }
             },
         };
         if let Err(e) = worker.jobs.try_send(job) {
             match e {
-                mpsc::TrySendError::Full(_) => {
-                    self.error = Some("Command queue full. Try again shortly.".into())
-                }
+                mpsc::TrySendError::Full(_) => self.report_error(
+                    t(
+                        "Command queue full. Try again shortly.",
+                        "Очередь команд заполнена. Повторите попытку чуть позже.",
+                    )
+                    .into(),
+                ),
                 mpsc::TrySendError::Disconnected(_) => {
                     self.worker = None;
                     self.refreshing = false;
-                    self.error = Some("Command worker stopped. Press again to retry.".into());
+                    self.report_error(
+                        t(
+                            "Command worker stopped. Press again to retry.",
+                            "Обработчик команд остановлен. Нажмите ещё раз.",
+                        )
+                        .into(),
+                    );
                 }
             }
             return false;
@@ -600,7 +736,7 @@ impl Controller {
     }
 
     fn player_picker(&mut self, ui: &mut Ui, saved: &mut String, s: f32) {
-        ui.label(RichText::new("Media player").strong());
+        ui.label(RichText::new(t("Media player", "Плеер")).strong());
         let players = self
             .players
             .as_ref()
@@ -609,8 +745,8 @@ impl Controller {
         let name = target(saved);
         let current = selected(players, name).filter(|_| !name.is_empty());
         let label = match current {
-            Some(p) => format!("{} · {}", p.name, p.status),
-            None if name.is_empty() => "Auto".to_owned(),
+            Some(p) => p.label(),
+            None if name.is_empty() => t("Auto", "Авто").to_owned(),
             None => name.to_owned(),
         };
         let mut choice = None;
@@ -620,11 +756,11 @@ impl Controller {
             theme::dropdown(ui, "media_player", rect, s)
                 .selected_text(label)
                 .show_ui(ui, |ui| {
-                    if ui.selectable_label(name.is_empty(), "Auto").clicked() {
+                    if ui.selectable_label(name.is_empty(), t("Auto", "Авто")).clicked() {
                         choice = Some(String::new());
                     }
                     for p in players {
-                        let label = format!("{} · {}", p.name, p.status);
+                        let label = p.label();
                         let active = current.is_some_and(|c| c.name == p.name);
                         if ui
                             .selectable_label(active, &label)
@@ -637,15 +773,15 @@ impl Controller {
                 });
         })
         .response
-        .on_hover_text("Auto prefers playing, then paused players that support the action.");
+        .on_hover_text(t("Auto prefers playing, then paused players that support the action.", "В режиме «Авто» среди плееров с поддержкой действия сначала выбирается активный плеер, затем плеер на паузе."));
         if let Some(choice) = choice {
             *saved = choice;
             self.error = None;
         }
         let title = if self.refreshing {
-            "Checking…"
+            t("Checking…", "Проверка…")
         } else {
-            "Refresh"
+            t("Refresh", "Обновить")
         };
         if ui
             .add_enabled(!self.refreshing, Button::new(title))
@@ -659,7 +795,7 @@ impl Controller {
 
     pub fn ui(&mut self, ui: &mut Ui, bindings: &mut Bindings, s: f32) {
         let pal = theme::palette(ui.ctx());
-        self.poll();
+        self.poll(&bindings.player);
         let reopening = self
             .last_ui
             .replace(Instant::now())
@@ -670,7 +806,7 @@ impl Controller {
         if self.refreshing {
             ui.ctx().request_repaint_after(Duration::from_millis(75));
         }
-        let learning = self.learn_until.is_some_and(|end| Instant::now() < end);
+        let learning = self.learning();
         ui.spacing_mut().item_spacing = vec2(10., 8.) * s;
         ui.spacing_mut().interact_size.y = 30. * s;
         ui.style_mut().override_font_id = Some(FontId::proportional(14. * s));
@@ -679,9 +815,9 @@ impl Controller {
             self.player_picker(ui, &mut bindings.player, s);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let title = if learning {
-                    "Cancel learn"
+                    t("Cancel learn", "Отменить")
                 } else {
-                    "Learn button"
+                    t("Learn button", "Обучить кнопку")
                 };
                 if ui
                     .add(Button::new(title).min_size(vec2(120., 32.) * s))
@@ -690,7 +826,6 @@ impl Controller {
                     self.learn_until =
                         (!learning).then(|| Instant::now() + Duration::from_secs(15));
                     self.learned = None;
-                    self.error = None;
                 }
             });
         });
@@ -701,29 +836,14 @@ impl Controller {
             }
             ui.colored_label(
                 pal.accent,
-                "Press a MIDI button within 15 seconds to select it without running its action.",
+                t("Press a MIDI button within 15 seconds to select it without running its action.", "Нажмите MIDI-кнопку в течение 15 секунд, чтобы выбрать её без выполнения действия."),
             );
         } else {
             ui.colored_label(
                 pal.muted,
-                "Bindings override mode shortcuts and work in the background. Channels start at 0.",
+                t("Bindings override mode shortcuts and work in the background. Channels start at 0.", "Назначения имеют приоритет над сочетаниями клавиш режима и работают в фоне. Нумерация каналов с 0."),
             );
         }
-        let saved = target(&bindings.player);
-        if let Some(message) = &self.error {
-            ui.colored_label(ui.visuals().error_fg_color, message);
-        } else if !self.refreshing {
-            match &self.players {
-                Some(Err(message)) => {
-                    ui.colored_label(ui.visuals().error_fg_color, message);
-                }
-                Some(Ok(players)) if selected(players, saved).is_none() => {
-                    ui.colored_label(pal.muted, unavailable(saved));
-                }
-                _ => {}
-            }
-        }
-
         let mut remove = None;
         for binding in &mut bindings.buttons {
             ui.separator();
@@ -766,7 +886,14 @@ impl Controller {
             ui.add_sized(
                 vec2(142., 30.) * s,
                 egui::Label::new(
-                    RichText::new(format!("Ch {}   ·   Note {}", key.0, key.1)).color(pal.muted),
+                    RichText::new(format!(
+                        "{} {}   ·   {} {}",
+                        t("Ch", "Кан."),
+                        key.0,
+                        t("Note", "Нота"),
+                        key.1
+                    ))
+                    .color(pal.muted),
                 ),
             );
             ui.scope(|ui| {
@@ -790,7 +917,10 @@ impl Controller {
                             }
                         }
                         let command = matches!(binding.action, Action::Command(_));
-                        if ui.selectable_label(command, "System command").clicked() {
+                        if ui
+                            .selectable_label(command, t("System command", "Системная команда"))
+                            .clicked()
+                        {
                             let text = match &binding.action {
                                 Action::Command(text) => text.clone(),
                                 _ => String::new(),
@@ -803,18 +933,21 @@ impl Controller {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some((_, default)) = factory {
                     if ui
-                        .add_enabled(binding.action != default.action, Button::new("Reset"))
+                        .add_enabled(
+                            binding.action != default.action,
+                            Button::new(t("Reset", "Сбросить")),
+                        )
                         .clicked()
                     {
                         binding.action = default.action.clone();
                         self.draft = None;
                     }
-                } else if ui.button("Remove").clicked() {
+                } else if ui.button(t("Remove", "Удалить")).clicked() {
                     remove = true;
                     self.draft = None;
                 }
                 if let Action::Command(text) = &binding.action {
-                    if ui.button("Edit").clicked() {
+                    if ui.button(t("Edit", "Изменить")).clicked() {
                         self.draft = Some((key, text.clone()));
                         focus_command = true;
                     }
@@ -827,7 +960,7 @@ impl Controller {
         {
             ui.colored_label(
                 pal.muted,
-                "Save to run this command with /bin/sh on each press. Use only commands you trust.",
+                t("Save to run this command with /bin/sh on each press. Use only commands you trust.", "После сохранения каждое нажатие запускает команду через /bin/sh. Используйте только команды, которым доверяете."),
             );
             let mut close = false;
             ui.horizontal(|ui| {
@@ -837,7 +970,7 @@ impl Controller {
                     width,
                     egui::Id::new(("shell-command", key)),
                     TextEdit::singleline(text),
-                    "Shell command",
+                    t("Shell command", "Команда оболочки"),
                     s,
                 );
                 if focus_command {
@@ -846,7 +979,7 @@ impl Controller {
                 if ui
                     .add_enabled(
                         !text.trim().is_empty(),
-                        Button::new("Save").min_size(vec2(70., 34.) * s),
+                        Button::new(t("Save", "Сохранить")).min_size(vec2(70., 34.) * s),
                     )
                     .clicked()
                 {
@@ -854,7 +987,7 @@ impl Controller {
                     close = true;
                 }
                 if ui
-                    .add(Button::new("Cancel").min_size(vec2(80., 34.) * s))
+                    .add(Button::new(t("Cancel", "Отмена")).min_size(vec2(80., 34.) * s))
                     .clicked()
                 {
                     close = true;

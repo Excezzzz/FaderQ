@@ -1,10 +1,11 @@
+use crate::i18n::t as tr;
 // Only called by a worker after the user presses the eyedropper.
 #[cfg(target_os = "linux")]
 fn rgb(values: [f64; 3]) -> Result<[u8; 3], String> {
     if values.iter().all(|v| (0.0..=1.0).contains(v)) {
         Ok(values.map(|v| (v * 255.).round() as u8))
     } else {
-        Err("Invalid screen color".into())
+        Err(tr("Invalid screen color", "Недопустимый цвет пикселя").into())
     }
 }
 
@@ -18,10 +19,10 @@ pub fn pick() -> Result<[u8; 3], String> {
         if let Ok(out) = out
             && out.status.success()
         {
-            let color: serde_json::Value =
-                serde_json::from_slice(&out.stdout).map_err(|_| "Invalid color response")?;
-            let values =
-                serde_json::from_value(color["rgb"].clone()).map_err(|_| "Selection cancelled")?;
+            let color: serde_json::Value = serde_json::from_slice(&out.stdout)
+                .map_err(|_| tr("Invalid color response", "Не удалось распознать цвет"))?;
+            let values = serde_json::from_value(color["rgb"].clone())
+                .map_err(|_| tr("Selection cancelled", "Выбор отменён"))?;
             return rgb(values);
         }
     }
@@ -30,11 +31,15 @@ pub fn pick() -> Result<[u8; 3], String> {
         .build()
         .map_err(|e| e.to_string())?;
     rt.block_on(async {
-        let request = ashpd::desktop::Color::pick()
-            .send()
-            .await
-            .map_err(|_| "Screen color picker unavailable")?;
-        let c = request.response().map_err(|_| "Selection cancelled")?;
+        let request = ashpd::desktop::Color::pick().send().await.map_err(|_| {
+            tr(
+                "Screen color picker unavailable",
+                "Экранная пипетка недоступна",
+            )
+        })?;
+        let c = request
+            .response()
+            .map_err(|_| tr("Selection cancelled", "Выбор отменён"))?;
         rgb([c.red(), c.green(), c.blue()])
     })
 }
@@ -56,7 +61,7 @@ pub fn pick() -> Result<[u8; 3], String> {
         unsafe {
             if GetAsyncKeyState(VK_ESCAPE.0 as i32) < 0 || start.elapsed() > Duration::from_secs(45)
             {
-                return Err("Selection cancelled".into());
+                return Err(tr("Selection cancelled", "Выбор отменён").into());
             }
             if GetAsyncKeyState(VK_LBUTTON.0 as i32) >= 0 {
                 continue;
@@ -65,12 +70,16 @@ pub fn pick() -> Result<[u8; 3], String> {
             GetCursorPos(&mut point).map_err(|e| e.to_string())?;
             let dc = GetDC(None);
             if dc.is_invalid() {
-                return Err("Screen unavailable".into());
+                return Err(tr("Screen unavailable", "Экран недоступен").into());
             }
             let pixel = GetPixel(dc, point.x, point.y).0;
             ReleaseDC(None, dc);
             if pixel == u32::MAX {
-                return Err("Cannot read this pixel".into());
+                return Err(tr(
+                    "Cannot read this pixel",
+                    "Не удалось определить цвет пикселя",
+                )
+                .into());
             }
             return Ok([pixel as u8, (pixel >> 8) as u8, (pixel >> 16) as u8]);
         }

@@ -1,5 +1,19 @@
 use crate::{Event, Profile};
 
+pub(super) fn preset_label(name: &str) -> &str {
+    use crate::i18n::t;
+    match name {
+        "Deep bass" => t("Deep bass", "Глубокий бас"),
+        "Vocals" => t("Vocals", "Вокал"),
+        "Clarity" => t("Clarity", "Чёткость"),
+        "Soft" => t("Soft", "Мягкий звук"),
+        "Speech" => t("Speech", "Речь"),
+        "Warmth" => t("Warmth", "Тёплый звук"),
+        "De-ess" => t("De-ess", "Деэссер"),
+        _ => name,
+    }
+}
+
 pub const MAX_BANDS: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

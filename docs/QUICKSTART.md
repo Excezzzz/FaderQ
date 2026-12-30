@@ -14,7 +14,7 @@ Install the matching Linux x86_64 package from its download directory. Use `sudo
 
 Closing the window keeps the engine, MIDI control and any active microphone running by default. Click the tray icon or launch again to reopen it. Right-click the tray icon to open Equalizer, Mixer, Microphone, Effects or Settings. Turn off **Run in background** under Settings → General to quit on close. To stop everything, choose **Quit** in the tray menu, press Ctrl+Q or run `faderq --quit`. The app attempts to restore the previous routes, channel volumes and mute states when switching profiles or quitting. It skips disconnected streams and values changed by another program. Forced termination or a disconnected audio server can prevent restoration.
 
-For a full reset, open Settings → Profiles → Clear local data and confirm Delete data and quit. Otherwise turn off Launch at login and quit before package removal. To erase saved profiles, imported legacy files and the startup entry, run `faderq --purge-user-data` after quitting, as the same user. This permanently deletes your settings. Remove the package with `sudo pacman -R faderq` , `sudo apt remove faderq`, `sudo dnf remove faderq` or `sudo zypper remove faderq`. Package managers leave personal data intact.
+For a full reset, open Settings → Profiles → Clear local data and confirm Delete and quit. Otherwise turn off Launch at login and quit before package removal. To erase saved profiles, imported legacy files and the startup entry, run `faderq --purge-user-data` after quitting, as the same user. This permanently deletes your settings. Remove the package with `sudo pacman -R faderq` , `sudo apt remove faderq`, `sudo dnf remove faderq` or `sudo zypper remove faderq`. Package managers leave personal data intact.
 
 ## Start here
 
@@ -75,7 +75,7 @@ If EQ has no effect, check the stream count, Bypass, and the destination in Mixe
 
 ## JACK playback and scrolling
 
-FaderQ recognizes direct stereo playback from PipeWire JACK clients. It inserts a temporary loopback for each supported pair, exposing a regular mixer stream. This requires the PipeWire loopback module. The bridge leaves multi-output patches and standalone JACK servers alone. A program writing directly to an ALSA hardware device is outside the PipeWire mixer.
+FaderQ recognizes direct stereo playback from PipeWire JACK clients. A temporary PipeWire filter exposes each supported pair as a mixer stream. Volume, stereo balance and mute changes ramp over 20 ms, even if a new adjustment arrives mid-fade. The bridge leaves multi-output patches and standalone JACK servers alone. A program writing directly to an ALSA hardware device is outside the PipeWire mixer.
 
 Extra strips scroll horizontally with the wheel, trackpad or draggable bar. Master stays fixed. Hold Alt while scrolling over a fader to adjust its gain when the bank overflows.
 
@@ -107,3 +107,16 @@ For speech, choose **Microphone → Voice focus**. Test a sentence with a few se
 6. **Peak limiter** sets a sample peak ceiling after stereo imaging and before Master. Its Release is independent of compressor Release. A ceiling of −1 dBFS leaves a little margin. This limiter does not measure intersample peaks.
 
 **Reading the meters**. RMS shows average stereo power in dBFS. Correlation near +1 indicates similar left and right signals. Persistent negative values warn that summing to mono may cancel parts of the sound. Reduce Width and check the mix at 0%. Correlation is unavailable when either channel is silent.
+
+## Notifications and updates
+
+Choose **Settings → General → Language** to switch between English and Russian. On Windows, open **Settings → Language**. The language follows your system on first run. Your choice applies to every profile.
+
+The bell opens recent notifications. Errors, confirmations and updates appear over the bottom right corner of the window. Escape cancels a pending confirmation. Closing the window keeps the current session history when background mode is enabled. Quitting discards it.
+
+On startup, FaderQ requests the latest stable release metadata from GitHub using system curl. This sends a standard HTTPS request with the installed version, without profiles, MIDI data or audio. The offline demo skips this check. You can also check manually in Settings. A newer stable version adds an indicator on the bell. Confirm **Download and install** to fetch a package. FaderQ verifies the file size and SHA-256 against GitHub release metadata before opening it.
+
+- The Linux user installation replaces its executable atomically. Quit and reopen FaderQ to switch versions.
+- Distribution packages open in a supported graphical installer. Confirm the change there and restart FaderQ. On systems without a supported installer, download the package from [Releases](https://github.com/Excezzzz/FaderQ/releases/latest).
+- Windows per-user installations launch Setup. Quit FaderQ when prompted to allow Setup to replace the application.
+- Portable copies require a manual upgrade.

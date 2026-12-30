@@ -1,3 +1,4 @@
+use crate::i18n::t as tr;
 use crate::pulse::{self, Change, Endpoint};
 use libpulse_binding::{channelmap::Map, volume::ChannelVolumes};
 use std::{
@@ -61,7 +62,15 @@ impl Discovery {
                     }
                 }
             })
-            .map_err(|e| format!("Could not start mixer discovery: {e}"))?;
+            .map_err(|e| {
+                format!(
+                    "{}: {e}",
+                    tr(
+                        "Could not start mixer discovery",
+                        "Не удалось запустить поиск аудиопотоков"
+                    )
+                )
+            })?;
         Ok(Self {
             requests,
             results,
@@ -84,6 +93,20 @@ pub struct Channel {
     pub picked: bool,
     pending: Option<f32>,
     pending_pan: Option<f32>,
+}
+impl Channel {
+    pub fn display_label(&self) -> &str {
+        if self.ids.first().is_some_and(|id| id == "demo") {
+            match self.key.as_str() {
+                "demo" => return tr("Demo", "Демо"),
+                "Browser" => return tr("Browser", "Браузер"),
+                "Player" => return tr("Player", "Плеер"),
+                "Voice chat" => return tr("Voice chat", "Чат"),
+                _ => {}
+            }
+        }
+        &self.label
+    }
 }
 #[derive(Default, Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct MixState {
@@ -707,7 +730,7 @@ impl Mixer {
                     let current = &sinks
                         .iter()
                         .find(|s| s.index == row.sink)
-                        .ok_or("Missing channel output")?
+                        .ok_or(tr("Missing channel output", "Выход канала не найден"))?
                         .key;
                     pulse::change(None, Change::Move(row.index, dest))?;
                     let before = undo
@@ -867,7 +890,11 @@ impl Mixer {
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.discovery = None;
-                    return self.finish_read(Err("Mixer discovery stopped".into()));
+                    return self.finish_read(Err(tr(
+                        "Mixer discovery stopped",
+                        "Поиск аудиопотоков остановлен",
+                    )
+                    .into()));
                 }
                 Err(TryRecvError::Empty) if !matches!(worker.flight, Flight::Idle) => return,
                 Err(TryRecvError::Empty) => (),
@@ -1171,6 +1198,21 @@ mod tests {
         m.tick(true);
         assert!(m.error.is_empty());
         assert_eq!(m.strips[0].ids, ["10"]);
+    }
+
+    #[test]
+    fn demo_labels_keep_channel_keys_and_live_names_intact() {
+        let mut m = Mixer::new(3, false);
+        m.demo();
+        assert_eq!(m.strips[0].display_label(), tr("Browser", "Браузер"));
+        assert_eq!(m.strips[0].key, "Browser");
+        let live = Channel {
+            key: "Browser".into(),
+            label: "Browser".into(),
+            ids: vec!["42".into()],
+            ..Default::default()
+        };
+        assert_eq!(live.display_label(), "Browser");
     }
 
     #[test]

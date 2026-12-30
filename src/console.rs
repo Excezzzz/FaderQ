@@ -1,3 +1,4 @@
+use crate::i18n::t as tr;
 use crate::{App, Source, eq, output::Output};
 use eframe::egui::{Color32 as C, *};
 fn text(p: &Painter, pos: Pos2, align: Align2, t: impl ToString, size: f32, c: C) {
@@ -65,15 +66,19 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
     };
     let current = eq.preset_index(presets);
     let title = match current {
-        None => "Custom",
-        Some(0) => "Flat",
-        Some(i) => presets[i].0,
+        None => tr("Custom", "Свой"),
+        Some(0) => tr("Flat", "Ровная АЧХ"),
+        Some(i) => eq::preset_label(presets[i].0),
     };
     text(
         ui.painter(),
         r.min + vec2(0., 16.) * s,
         Align2::LEFT_CENTER,
-        if mic { "Microphone" } else { "Equalizer" },
+        if mic {
+            tr("Microphone", "Микрофон")
+        } else {
+            tr("Equalizer", "Эквалайзер")
+        },
         22. * s,
         pal.fg,
     );
@@ -87,7 +92,10 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         .show_ui(&mut child, |ui| {
             for (i, &(name, _, _)) in presets.iter().enumerate().skip(1) {
                 if ui
-                    .selectable_label(current == Some(i), RichText::new(name).size(15. * s))
+                    .selectable_label(
+                        current == Some(i),
+                        RichText::new(eq::preset_label(name)).size(15. * s),
+                    )
                     .clicked()
                 {
                     eq.select_preset(presets, Some(i));
@@ -95,14 +103,17 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
             }
             if (current.is_none() || eq.custom.bands.is_some())
                 && ui
-                    .selectable_label(current.is_none(), RichText::new("Custom").size(15. * s))
+                    .selectable_label(
+                        current.is_none(),
+                        RichText::new(tr("Custom", "Свой")).size(15. * s),
+                    )
                     .clicked()
             {
                 eq.select_preset(presets, None);
             }
         });
     let reset = Rect::from_min_size(menu.right_top() + vec2(9. * s, 0.), vec2(76., 33.) * s);
-    if reset_action(ui, reset, "Reset", s) {
+    if reset_action(ui, reset, "Reset", tr("Reset", "Сброс"), s) {
         eq.select_preset(presets, Some(0));
     }
     let x = reset.right();
@@ -110,7 +121,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         && button(
             ui,
             Rect::from_min_size(r.right_top() - vec2(579. * s, 0.), vec2(92., 33.) * s),
-            "Voice FX",
+            tr("Voice FX", "Эффекты"),
             false,
             s,
         )
@@ -126,7 +137,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
             .iter()
             .find(|(k, _)| *k == app.mix.input)
             .map(|v| v.1.as_str())
-            .unwrap_or("Select microphone");
+            .unwrap_or(tr("Select input", "Выбрать вход"));
         let mr = Rect::from_min_size(
             pos2(x + 10. * s, r.top()),
             vec2((r.right() - x - 599. * s).min(320. * s), 33. * s),
@@ -148,7 +159,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
     if button(
         ui,
         Rect::from_min_size(r.right_top() - vec2(344. * s, 0.), vec2(86., 33.) * s),
-        "Mute",
+        tr("Mute", "Без звука"),
         eq.settings.muted,
         s,
     )
@@ -160,7 +171,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
     if button(
         ui,
         Rect::from_min_size(r.right_top() - vec2(250. * s, 0.), vec2(88., 33.) * s),
-        "Bypass",
+        tr("Bypass", "Обход"),
         *bypass,
         s,
     )
@@ -178,16 +189,21 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         if button(
             ui,
             trial,
-            app.session.preview.label(),
+            if app.session.preview.active() && crate::i18n::ru() {
+                "Остановить"
+            } else {
+                app.session.preview.label()
+            },
             app.session.preview.active(),
             s,
         )
+        .on_hover_text(app.session.preview.label())
         .clicked()
         {
             if app.session.preview.active() {
                 app.session.preview.stop();
             } else if eq.settings.muted {
-                app.error = "Unmute to preview".into();
+                app.error = tr("Unmute to preview", "Для теста включите звук").into();
             } else if let Some(o) = output {
                 if let Err(e) = app.session.preview.start(o.mic_name()) {
                     app.error = e;
@@ -201,7 +217,11 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
                     app.error = e;
                 }
             } else {
-                app.error = "Choose a microphone to preview".into();
+                app.error = tr(
+                    "Choose a microphone to preview",
+                    "Выберите микрофон для теста",
+                )
+                .into();
             }
         }
     }
@@ -212,7 +232,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
             ui.painter(),
             button_r.center(),
             Align2::CENTER_CENTER,
-            "Preview",
+            tr("Preview", "Просмотр"),
             14. * s,
             pal.muted,
         );
@@ -238,7 +258,11 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
             p,
             c - vec2(34. * s, 0.),
             Align2::RIGHT_CENTER,
-            if mic { "Input" } else { "Processing" },
+            if mic {
+                tr("Input", "Вход")
+            } else {
+                tr("Processing", "Обработка")
+            },
             15. * s,
             pal.fg,
         );
@@ -257,7 +281,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         } else if live {
             *output = None;
         } else if !app.mix.inputs.iter().any(|(key, _)| key == &app.mix.input) {
-            app.error = "Select a microphone first".into();
+            app.error = tr("Select a microphone first", "Сначала выберите микрофон").into();
         } else {
             match Output::microphone(&eq.settings, &app.mix.input, app.session.mic_channel) {
                 Ok(out) => *output = Some(out),
@@ -543,13 +567,13 @@ fn choose(
         .show_ui(&mut child, |ui| {
             ui.set_min_width(218. * s);
             if items.is_empty() {
-                ui.label("No active streams");
+                ui.label(tr("No active streams", "Нет активных потоков"));
             }
             for item in items {
                 if ui
                     .selectable_label(
-                        item.label == current,
-                        RichText::new(&item.label).size(14. * s),
+                        item.display_label() == current,
+                        RichText::new(item.display_label()).size(14. * s),
                     )
                     .clicked()
                 {
@@ -717,9 +741,11 @@ fn channel_toolbar(ui: &mut Ui, m: &mut crate::mixer::Mixer, origin: Pos2, s: f3
     };
     let n = m.channel_count();
     let remove_hint = if n == 1 {
-        "Keep at least one channel".to_owned()
+        tr("Keep at least one channel", "Нужен хотя бы один канал").to_owned()
     } else if m.can_remove_channel() {
-        format!("Remove channel {n}")
+        format!("{} {n}", tr("Remove channel", "Удалить канал"))
+    } else if crate::i18n::ru() {
+        format!("Перед удалением открепите канал {n}")
     } else {
         format!("Unpin channel {n} before removing it")
     };
@@ -738,7 +764,7 @@ fn channel_toolbar(ui: &mut Ui, m: &mut crate::mixer::Mixer, origin: Pos2, s: f3
         156.,
         "channel-add",
         "+",
-        "Add channel",
+        tr("Add channel", "Добавить канал"),
         n < MAX_CHANNELS,
     ) {
         m.add_channel();
@@ -748,7 +774,15 @@ fn channel_toolbar(ui: &mut Ui, m: &mut crate::mixer::Mixer, origin: Pos2, s: f3
         ui.painter(),
         at(78.),
         Align2::CENTER_CENTER,
-        if n == 1 {
+        if crate::i18n::ru() {
+            let noun = match (n % 100, n % 10) {
+                (11..=14, _) => "каналов",
+                (_, 1) => "канал",
+                (_, 2..=4) => "канала",
+                _ => "каналов",
+            };
+            format!("{n} {noun}")
+        } else if n == 1 {
             "1 channel".into()
         } else {
             format!("{n} channels")
@@ -756,6 +790,15 @@ fn channel_toolbar(ui: &mut Ui, m: &mut crate::mixer::Mixer, origin: Pos2, s: f3
         14. * s,
         pal.fg,
     );
+}
+
+fn level_label(level: f32) -> String {
+    let label = crate::scale::label(level);
+    if crate::i18n::ru() {
+        label.replace("dB", "дБ")
+    } else {
+        label
+    }
 }
 
 pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
@@ -869,9 +912,9 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
         let row = |y| Rect::from_center_size(pos2(x, y), vec2(step - 14. * s, 34. * s));
         let color = crate::theme::blend(pal.fg, pal.accent, highlight);
         let title = if master {
-            "MASTER".into()
+            tr("MASTER", "МАСТЕР").into()
         } else {
-            format!("CH {:02}", i + 1)
+            format!("{} {:02}", tr("CH", "Канал"), i + 1)
         };
         text(
             &p,
@@ -896,9 +939,9 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                 )
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_text(if pinned {
-                    "Allow automatic assignment"
+                    tr("Allow automatic assignment", "Разрешить автоназначение")
                 } else {
-                    "Reserve this channel"
+                    tr("Reserve this channel", "Закрепить канал")
                 });
             if pinned || ui.rect_contains_pointer(col) || pin.has_focus() {
                 let ink = if pin.hovered() {
@@ -942,7 +985,13 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
             }
             crate::theme::menu(&options, s, 238. * s, |ui| {
                 if ui
-                    .add_enabled(m.can_reset(i), Button::new("Restore level, pan and mute"))
+                    .add_enabled(
+                        m.can_reset(i),
+                        Button::new(tr(
+                            "Restore level, pan and mute",
+                            "Сбросить громкость, панораму и заглушение",
+                        )),
+                    )
                     .clicked()
                 {
                     m.reset_channel(i);
@@ -951,16 +1000,20 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                 if !master
                     && ui
                         .button(if m.is_auto(i) {
-                            "Reserve this channel"
+                            tr("Reserve this channel", "Закрепить канал")
                         } else {
-                            "Allow automatic assignment"
+                            tr("Allow automatic assignment", "Разрешить автоназначение")
                         })
                         .clicked()
                 {
                     m.set_auto(i, !m.is_auto(i));
                     ui.close();
                 }
-                if !master && !m.strips[i].key.is_empty() && ui.button("Unassign channel").clicked()
+                if !master
+                    && !m.strips[i].key.is_empty()
+                    && ui
+                        .button(tr("Unassign channel", "Снять назначение"))
+                        .clicked()
                 {
                     m.clear(i);
                     ui.close();
@@ -973,9 +1026,13 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
             row(at(64.).y),
             i,
             if c.key.is_empty() {
-                if m.is_auto(i) { "+ Assign" } else { "Reserved" }
+                if m.is_auto(i) {
+                    tr("+ Assign", "+ Выбрать")
+                } else {
+                    tr("Reserved", "Резерв")
+                }
             } else {
-                &c.label
+                c.display_label()
             },
             if master { &m.sinks } else { &m.apps },
             s,
@@ -990,7 +1047,11 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                     &p,
                     at(109.),
                     Align2::CENTER_CENTER,
-                    if m.is_auto(i) { "Available" } else { "Offline" },
+                    if m.is_auto(i) {
+                        tr("Available", "Свободен")
+                    } else {
+                        tr("Offline", "Неактивен")
+                    },
                     13. * s,
                     pal.muted,
                 );
@@ -1021,7 +1082,7 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                 ui,
                 Id::new(("reset-pan", i)),
                 at(97.),
-                "Center pan",
+                tr("Center pan", "Панорама по центру"),
                 c.pan.abs() < 0.005,
                 s,
             );
@@ -1071,7 +1132,10 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                 4. * s,
                 if drag.hovered() { pal.accent } else { pal.fg },
             );
-            for (dx, txt) in [(-half - 12. * s, "L"), (half + 12. * s, "R")] {
+            for (dx, txt) in [
+                (-half - 12. * s, tr("L", "Л")),
+                (half + 12. * s, tr("R", "П")),
+            ] {
                 text(
                     &p,
                     center + vec2(dx, 0.),
@@ -1082,11 +1146,12 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                 );
             }
             let v = if v.abs() < 0.005 {
-                "Pan  C".into()
+                tr("Pan  C", "Пан.  Ц").into()
             } else {
                 format!(
-                    "Pan  {}{:.0}",
-                    if v < 0. { "L" } else { "R" },
+                    "{}  {}{:.0}",
+                    tr("Pan", "Пан."),
+                    if v < 0. { tr("L", "Л") } else { tr("R", "П") },
                     v.abs() * 100.
                 )
             };
@@ -1096,7 +1161,7 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
             ui,
             Id::new(("reset-volume", i)),
             at(148.),
-            "Reset volume to 0 dB",
+            tr("Reset volume to 0 dB", "Вернуть громкость к 0 дБ"),
             (60. * c.level.log10()).abs() < 0.05,
             s,
         );
@@ -1151,14 +1216,16 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
             .interact(hit, Id::new(("volume", i)), Sense::click_and_drag())
             .on_hover_cursor(CursorIcon::ResizeVertical);
         if layout.overflow() {
-            resp.clone()
-                .on_hover_text("Scroll to browse channels · Alt + scroll to adjust volume");
+            resp.clone().on_hover_text(tr(
+                "Scroll to browse channels · Alt + scroll to adjust volume",
+                "Колесо — прокрутка каналов · Alt + колесо — громкость",
+            ));
         }
         let ink = if c.muted { pal.muted } else { color };
         p.text(
             at(148.),
             Align2::CENTER_CENTER,
-            crate::scale::label(c.level),
+            level_label(c.level),
             FontId::monospace(14. * s),
             if c.level > 1. && !c.muted {
                 C::from_rgb(223, 166, 81)
@@ -1188,19 +1255,15 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
             let hint = if picked {
                 "MIDI"
             } else if v < t {
-                "Up"
+                tr("Up", "Вверх")
             } else {
-                "Down"
+                tr("Down", "Вниз")
             };
             text(
                 &p,
                 pos2(x, bottom + 26. * s),
                 Align2::CENTER_CENTER,
-                format!(
-                    "{} {}",
-                    hint,
-                    crate::scale::label(crate::scale::level(v, master))
-                ),
+                format!("{} {}", hint, level_label(crate::scale::level(v, master))),
                 12. * s,
                 pal.muted,
             );
@@ -1211,7 +1274,7 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                 &p,
                 pos2(x, y),
                 Align2::CENTER_CENTER,
-                "Output",
+                tr("Output", "Выход"),
                 13. * s,
                 pal.muted,
             );
@@ -1219,7 +1282,7 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                 &p,
                 pos2(x, y + 30. * s),
                 Align2::CENTER_CENTER,
-                "System",
+                tr("System", "Система"),
                 15. * s,
                 pal.fg,
             );
@@ -1228,7 +1291,7 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                 &p,
                 pos2(x, y),
                 Align2::CENTER_CENTER,
-                "Route to",
+                tr("Route to", "Выход"),
                 13. * s,
                 pal.muted,
             );
@@ -1236,7 +1299,7 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                 .sinks
                 .iter()
                 .find(|dest| dest.destination == c.destination)
-                .map_or("Mixed", |d| d.label.as_str());
+                .map_or(tr("Mixed", "Разные"), |d| d.display_label());
             if let Some(item) = choose(ui, row(y + 30. * s), n + 1 + i, current, &m.sinks, s) {
                 route = Some((i, item.key));
             }
@@ -1267,7 +1330,11 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
             &p,
             mute.center(),
             Align2::CENTER_CENTER,
-            if c.muted { "Muted" } else { "Mute" },
+            if c.muted {
+                tr("Muted", "Заглушён")
+            } else {
+                tr("Mute", "Без звука")
+            },
             14. * s,
             if c.muted { C::BLACK } else { pal.fg },
         );
@@ -1345,10 +1412,10 @@ fn return_arrow(p: &Painter, center: Pos2, s: f32, color: C) {
         pen,
     ));
 }
-pub(super) fn reset_action(ui: &mut Ui, r: Rect, title: &str, s: f32) -> bool {
+pub(super) fn reset_action(ui: &mut Ui, r: Rect, id: &str, title: &str, s: f32) -> bool {
     let pal = crate::theme::palette(ui.ctx());
     let resp = ui
-        .interact(r, ui.id().with(("reset", title)), Sense::click())
+        .interact(r, ui.id().with(("reset", id)), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
     resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), title));
     let hover = crate::theme::motion(ui.ctx(), resp.id, resp.hovered() || resp.has_focus(), 0.12);

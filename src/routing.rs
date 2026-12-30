@@ -1,5 +1,6 @@
 // Only claim the system default on an explicit transition. A different default
 // observed while running (including while dry) belongs to the user.
+use crate::i18n::t;
 use crate::pulse::{self, Change};
 use std::{
     collections::HashSet,
@@ -20,7 +21,7 @@ fn wait_for_device(mut present: impl FnMut() -> Result<bool, String>) -> Result<
     let deadline = Instant::now() + Duration::from_millis(500);
     while !present()? {
         if Instant::now() >= deadline {
-            return Err("Audio device unavailable".into());
+            return Err(t("Audio device unavailable", "Аудиоустройство недоступно").into());
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -32,7 +33,11 @@ pub fn output_target() -> Result<String, String> {
     if external(&name) && pulse::sinks()?.iter().any(|s| s.key == name) {
         Ok(name)
     } else {
-        Err("No default output for EQ".into())
+        Err(t(
+            "No default output for EQ",
+            "Для эквалайзера нет выхода по умолчанию",
+        )
+        .into())
     }
 }
 
@@ -68,7 +73,7 @@ impl Routes {
     }
     pub fn new(name: &str, original: String) -> Result<Self, String> {
         if !external(&original) || !name.starts_with("faderq.eq.") || name.ends_with(".monitor") {
-            return Err("Invalid EQ route".into());
+            return Err(t("Invalid EQ route", "Неверный маршрут эквалайзера").into());
         }
         wait_for_device(|| Ok(pulse::sinks()?.iter().any(|s| s.key == name)))?;
         Ok(Self {
@@ -79,7 +84,7 @@ impl Routes {
             seen: HashSet::new(),
             pinned: HashSet::new(),
             next: Instant::now(),
-            status: "Connecting EQ…".into(),
+            status: t("Connecting EQ…", "Подключение эквалайзера…").into(),
         })
     }
 
@@ -91,10 +96,16 @@ impl Routes {
         let count = self.refresh(enabled)?;
         self.enabled = enabled;
         self.status = match self.state {
-            DefaultState::User => "EQ · System output changed".into(),
-            DefaultState::Original => "EQ · Processing off".into(),
-            DefaultState::Virtual if count == 0 => "EQ · No active streams".into(),
-            DefaultState::Virtual => format!("EQ · Active streams: {count}"),
+            DefaultState::User => {
+                t("EQ · System output changed", "EQ · Системный выход изменён").into()
+            }
+            DefaultState::Original => t("EQ · Processing off", "EQ · Обработка выключена").into(),
+            DefaultState::Virtual if count == 0 => {
+                t("EQ · No active streams", "EQ · Нет активных потоков").into()
+            }
+            DefaultState::Virtual => {
+                format!("EQ · {}: {count}", t("Active streams", "Активных потоков"))
+            }
         };
         Ok(())
     }
@@ -105,13 +116,17 @@ impl Routes {
             sinks
                 .iter()
                 .find(|s| s.key == name)
-                .ok_or_else(|| format!("Missing output {name}"))
+                .ok_or_else(|| format!("{} {name}", t("Missing output", "Не найден выход")))
         };
         let eq = sink(&self.virtual_sink)?;
         let current = pulse::default_sink()?;
         if enabled && !self.enabled && self.state == DefaultState::User {
             if current != self.original {
-                return Err("Output device changed. Reconnecting…".into());
+                return Err(t(
+                    "Output device changed. Reconnecting…",
+                    "Устройство вывода изменилось. Переподключение…",
+                )
+                .into());
             }
             self.state = DefaultState::Original;
         }
@@ -233,10 +248,18 @@ impl MicRoute {
         let previous = pulse::default_source()?;
         let sources = pulse::sources()?;
         if !external(source) || !sources.iter().any(|(s, _)| s == source) {
-            return Err("Selected microphone unavailable".into());
+            return Err(t(
+                "Selected microphone unavailable",
+                "Выбранный микрофон недоступен",
+            )
+            .into());
         }
         if !sources.iter().any(|(s, _)| *s == previous) {
-            return Err("No restorable default microphone".into());
+            return Err(t(
+                "No restorable default microphone",
+                "Невозможно восстановить микрофон по умолчанию",
+            )
+            .into());
         }
         Ok(Self {
             input: source.into(),
@@ -248,7 +271,7 @@ impl MicRoute {
 
     pub fn activate(&mut self, name: &str) -> Result<(), String> {
         if !name.starts_with("faderq.mic.") || name.ends_with(".monitor") {
-            return Err("Invalid microphone route".into());
+            return Err(t("Invalid microphone route", "Неверный маршрут микрофона").into());
         }
         wait_for_device(|| {
             let sources = pulse::recording_devices()?;
@@ -269,7 +292,11 @@ impl MicRoute {
         self.next = Instant::now() + POLL;
         let sources = pulse::recording_devices()?;
         if !sources.iter().any(|(s, _)| *s == self.input) {
-            return Err("Selected microphone disconnected".into());
+            return Err(t(
+                "Selected microphone disconnected",
+                "Выбранный микрофон отключён",
+            )
+            .into());
         }
         if let Some(name) = &self.active
             && pulse::default_source()? != *name
@@ -299,7 +326,11 @@ fn pin(streams: &[u64], sink: u64) -> Result<(), String> {
     }
     // Synchronous. The C helper borrows the serials only for this call.
     if !streams.is_empty() && unsafe { msd_pin(streams.as_ptr(), streams.len(), sink) } < 0 {
-        return Err("Cannot keep EQ streams connected".into());
+        return Err(t(
+            "Cannot keep EQ streams connected",
+            "Не удалось сохранить подключения потоков эквалайзера",
+        )
+        .into());
     }
     Ok(())
 }

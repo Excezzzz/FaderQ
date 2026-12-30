@@ -1,8 +1,14 @@
-// Private PipeWire graph worker. No JACK server, audio recording or RT callbacks.
+// Private PipeWire graph worker. One stereo filter per simple JACK route.
 // The parent owns the write end of stdin. EOF also restores links after a GUI crash.
 #define _GNU_SOURCE
 #include <ctype.h>
-#include <pipewire/impl-module.h>
+#include <math.h>
+#include <stdatomic.h>
+#include <pipewire/filter.h>
+#include <spa/param/audio/format-utils.h>
+#include <spa/param/props.h>
+#include <spa/pod/builder.h>
+#include <spa/pod/iter.h>
 #include <pipewire/pipewire.h>
 #include <signal.h>
 #include <stdio.h>
@@ -18,14 +24,31 @@ struct object {
     bool failed;
     struct pw_properties *props;
 };
+// Publish both linear channel gains at once. The control loop owns the
+// requested volume and mute, the RT callback alone owns ramp progress.
+struct gains {
+    float v[2];
+};
+_Static_assert(__atomic_always_lock_free(sizeof(struct gains), 0),
+               "JACK requires lock-free stereo gains");
+struct ramp {
+    double current, step;
+    float goal;
+    uint32_t left;
+};
 struct route {
     struct route *next;
     uint64_t source, sink, from[2], to[2], original[2];
     int count, attempts;
     bool switched;
     int missing;
-    char capture[72], playback[72];
-    struct pw_impl_module *module;
+    char playback[72];
+    struct pw_filter *filter;
+    void *input[2], *output[2];
+    float volume[2];
+    bool muted;
+    _Atomic(struct gains) target;
+    struct ramp ramp[2];
     struct spa_hook hook;
     struct pw_proxy *links[2];
 };
@@ -127,13 +150,72 @@ static struct pw_proxy *connect_ports(struct object *a, struct object *b, bool l
     pw_properties_free(p);
     return link;
 }
-static void gone(void *data) {
-    struct route *r = data;
-    r->module = NULL;
-    schedule();
+static const struct spa_pod *controls(struct route *r, struct spa_pod_builder *b) {
+    uint32_t map[] = {SPA_AUDIO_CHANNEL_FL, SPA_AUDIO_CHANNEL_FR};
+    return spa_pod_builder_add_object(
+        b, SPA_TYPE_OBJECT_Props, SPA_PARAM_Props, SPA_PROP_mute, SPA_POD_Bool(r->muted),
+        SPA_PROP_channelVolumes, SPA_POD_Array(sizeof(float), SPA_TYPE_Float, 2, r->volume),
+        SPA_PROP_channelMap, SPA_POD_Array(sizeof(uint32_t), SPA_TYPE_Id, 2, map));
 }
-static const struct pw_impl_module_events module_events = {PW_VERSION_IMPL_MODULE_EVENTS,
-                                                           .destroy = gone};
+
+static void params(void *data, void *port, uint32_t id, const struct spa_pod *param) {
+    struct route *r = data;
+    if (port || id != SPA_PARAM_Props || !param || !spa_pod_is_object(param))
+        return;
+    const struct spa_pod_prop *p;
+    SPA_POD_OBJECT_FOREACH((const struct spa_pod_object *)param, p) {
+        if (p->key == SPA_PROP_mute)
+            spa_pod_get_bool(&p->value, &r->muted);
+        if (p->key == SPA_PROP_channelVolumes) {
+            float v[2];
+            if (spa_pod_copy_array(&p->value, SPA_TYPE_Float, v, 2) == 2 && isfinite(v[0]) &&
+                isfinite(v[1]) && v[0] >= 0 && v[1] >= 0)
+                memcpy(r->volume, v, sizeof v);
+        }
+    }
+    struct gains g = {{0, 0}};
+    if (!r->muted)
+        memcpy(g.v, r->volume, sizeof g.v);
+    atomic_store_explicit(&r->target, g, memory_order_relaxed);
+    // Pulse must see the requested level even during a fade or while muted.
+    uint8_t buf[1024];
+    struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buf, sizeof buf);
+    const struct spa_pod *props = controls(r, &b);
+    pw_filter_update_params(r->filter, NULL, &props, 1);
+}
+
+static void process(void *data, struct spa_io_position *position) {
+    struct route *r = data;
+    struct gains target = atomic_load_explicit(&r->target, memory_order_relaxed);
+    uint32_t n = position->clock.duration;
+    for (int i = 0; i < 2; i++) {
+        const float *in = pw_filter_get_dsp_buffer(r->input[i], n);
+        float *out = pw_filter_get_dsp_buffer(r->output[i], n);
+        struct ramp *a = &r->ramp[i];
+        // Retarget from the last rendered sample, including mid-fade reversals.
+        if (target.v[i] != a->goal) {
+            a->goal = target.v[i];
+            a->left = SPA_MAX(1u, position->clock.rate.denom / 50); // 20 ms
+            a->step = (a->goal - a->current) / a->left;
+        }
+        for (uint32_t j = 0; j < n; j++) {
+            if (a->left)
+                a->current = --a->left ? a->current + a->step : a->goal;
+            if (out)
+                out[j] = in ? in[j] * a->current : 0;
+        }
+    }
+}
+
+static const struct pw_filter_events events = {PW_VERSION_FILTER_EVENTS, .param_changed = params,
+                                               .process = process};
+
+static void *audio_port(struct route *r, enum pw_direction dir, const char *name, const char *ch) {
+    return pw_filter_add_port(r->filter, dir, PW_FILTER_PORT_FLAG_MAP_BUFFERS, 1,
+                              pw_properties_new("format.dsp", "32 bit float mono audio",
+                                                "port.name", name, "audio.channel", ch, NULL),
+                              NULL, 0);
+}
 
 static void start(struct object *src, struct object *sink) {
     struct route *r = calloc(1, sizeof *r);
@@ -175,41 +257,62 @@ static void start(struct object *src, struct object *sink) {
     else if (!*app || !strcmp(app, "java"))
         app = name;
     snprintf(label, sizeof label, "%.90s", app);
-    // Never interpolate arbitrary client strings into SPA configuration.
+    // Keep application IDs compatible with existing mixer profiles.
     for (char *p = label; *p; p++)
         if (!isalnum((unsigned char)*p) && !strchr(" ._-", *p))
             *p = '_';
-    snprintf(r->capture, sizeof r->capture, "fq-jack-in-%lu", (unsigned long)r->source);
     snprintf(r->playback, sizeof r->playback, "fq-jack-out-%lu", (unsigned long)r->source);
     // Keep an explicit secondary output on its own device. Only the sink
     // receiving FaderQ EQ should follow the default through EQ and bypass.
-    char target[96];
-    snprintf(target, sizeof target, "target.object=%lu", (unsigned long)sink->serial);
+    bool follow_default = false;
     for (struct object *o = objects; o; o = o->next) {
         if (o->kind != LINK || num(o, "link.input.node") != sink->id)
             continue;
         const char *from = prop(by_id(num(o, "link.output.node")), "node.name");
         if (!strncmp(from, "faderq.eq.", 10) && strstr(from, ".out"))
-            target[0] = 0;
+            follow_default = true;
     }
-    char args[1536];
-    snprintf(args, sizeof args,
-             "{ audio.position=[FL FR] capture.props={ node.name=%s node.autoconnect=false "
-             "node.virtual=true stream.dont-remix=true } playback.props={ node.name=%s "
-             "application.name=\"%s\" application.id=\"jack.%s\" media.name=\"%s\" "
-             "node.restore-props=false %s } }",
-             r->capture, r->playback, label, label, label, target);
-    r->module = pw_context_load_module(context, "libpipewire-module-loopback", args, NULL);
-    if (!r->module) {
-        src->failed = true;
-        fprintf(stderr, "JACK bridge unavailable for %s: %s\n", label, strerror(errno));
-        goto skip;
+    struct pw_properties *props = pw_properties_new(
+        "node.name", r->playback, "media.class", "Stream/Output/Audio", "node.autoconnect", "true",
+        "application.name", label, "media.name", label, "node.restore-props", "false",
+        "stream.dont-remix", "true", "audio.channels", "2", "audio.position", "[ FL FR ]", NULL);
+    if (!props)
+        goto failed;
+    pw_properties_setf(props, "application.id", "jack.%s", label);
+    if (!follow_default)
+        pw_properties_setf(props, "target.object", "%lu", (unsigned long)sink->serial);
+    r->filter = pw_filter_new(core, label, props);
+    if (!r->filter)
+        goto failed;
+    pw_filter_add_listener(r->filter, &r->hook, &events, r);
+    atomic_init(&r->target, ((struct gains){{1, 1}}));
+    for (int i = 0; i < 2; i++) {
+        r->volume[i] = 1;
+        r->ramp[i].goal = r->ramp[i].current = 1;
+        r->input[i] =
+            audio_port(r, PW_DIRECTION_INPUT, i ? "input_FR" : "input_FL", i ? "FR" : "FL");
+        if (!r->input[i])
+            goto failed;
     }
-    pw_impl_module_add_listener(r->module, &r->hook, &module_events, r);
+    uint8_t buf[1024];
+    struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buf, sizeof buf);
+    struct spa_audio_info_raw info = {.format = SPA_AUDIO_FORMAT_F32P,
+                                      .channels = 2,
+                                      .position = {SPA_AUDIO_CHANNEL_FL, SPA_AUDIO_CHANNEL_FR}};
+    const struct spa_pod *initial[] = {controls(r, &b),
+                                       spa_format_audio_raw_build(&b, SPA_PARAM_EnumFormat, &info),
+                                       spa_format_audio_raw_build(&b, SPA_PARAM_Format, &info)};
+    if (pw_filter_connect(r->filter, PW_FILTER_FLAG_RT_PROCESS | PW_FILTER_FLAG_INACTIVE, initial,
+                          3) < 0)
+        goto failed;
     r->next = routes;
     routes = r;
     schedule();
     return;
+failed:
+    src->failed = true;
+    if (r->filter)
+        pw_filter_destroy(r->filter);
 skip:
     free(r);
 }
@@ -235,9 +338,9 @@ static void switch_ready(void) {
     for (struct route *r = routes; r; r = r->next) {
         if (r->switched || !r->links[0] || !r->links[1])
             continue;
-        struct object *in = named(r->capture);
+        struct object *in = named(r->playback);
         if (!connected(by_serial(r->from[0]), in) || !connected(by_serial(r->from[1]), in) ||
-            !ready(named(r->playback)))
+            !ready(in))
             continue;
         struct object *left = by_serial(r->original[0]), *right = by_serial(r->original[1]);
         if (!left || !right)
@@ -256,7 +359,7 @@ static void restore(struct route *r) {
         bool external = false;
         for (struct object *o = objects; o; o = o->next)
             if (o->kind == LINK && num(o, "link.output.port") == a->id &&
-                strcmp(prop(by_id(num(o, "link.input.node")), "node.name"), r->capture))
+                strcmp(prop(by_id(num(o, "link.input.node")), "node.name"), r->playback))
                 external = true;
         if (!external)
             connect_ports(a, b, true);
@@ -266,9 +369,9 @@ static void dispose(struct route *r) {
     for (int i = 0; i < r->count; i++)
         if (r->links[i])
             pw_proxy_destroy(r->links[i]);
-    if (r->module) {
+    if (r->filter) {
         spa_hook_remove(&r->hook);
-        pw_impl_module_destroy(r->module);
+        pw_filter_destroy(r->filter);
     }
     free(r);
 }
@@ -279,14 +382,15 @@ static void reconcile(void *data, uint64_t expirations) {
         return;
     for (struct route **p = &routes; *p;) {
         struct route *r = *p;
-        struct object *in = named(r->capture), *out = named(r->playback);
-        bool valid = by_serial(r->source) && by_serial(r->sink) && r->module;
+        struct object *in = named(r->playback);
+        bool valid = by_serial(r->source) && by_serial(r->sink) &&
+                     pw_filter_get_state(r->filter, NULL) != PW_FILTER_STATE_ERROR;
         bool linked = true;
         for (int i = 0; i < r->count; i++) {
             valid = valid && by_serial(r->from[i]) && by_serial(r->to[i]);
             linked = linked && connected(by_serial(r->from[i]), in);
         }
-        if (r->switched && !ready(out)) {
+        if (r->switched && !ready(in)) {
             if (++r->missing > 15)
                 valid = false;
             else
@@ -304,8 +408,17 @@ static void reconcile(void *data, uint64_t expirations) {
             continue;
         }
         if (!r->switched) {
+            // WirePlumber waits for output port creation after negotiating
+            // the stream format. Keep the RT callback inactive until both exist.
+            if (in && !r->output[0]) {
+                for (int i = 0; i < 2; ++i)
+                    r->output[i] = audio_port(r, PW_DIRECTION_OUTPUT, i ? "output_FR" : "output_FL",
+                                              i ? "FR" : "FL");
+                if (!r->output[0] || !r->output[1] || pw_filter_set_active(r->filter, true) < 0)
+                    r->attempts = 35;
+            }
             schedule();
-            if (ready(out) && in) {
+            if (in && ready(in)) {
                 for (struct object *o = objects; o; o = o->next) {
                     if (o->kind != PORT || num(o, "node.id") != in->id ||
                         strcmp(prop(o, "port.direction"), "in"))

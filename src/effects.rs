@@ -1,3 +1,4 @@
+use crate::i18n::t as tr;
 use crate::{
     App, Mode, Source,
     console::button,
@@ -18,9 +19,13 @@ fn presets(mic: bool) -> [(&'static str, Fx); 6] {
         ..dry
     };
     [
-        ("Dry", dry),
+        (tr("Dry", "Без эффектов"), dry),
         (
-            if mic { "Voice focus" } else { "Dialogue" },
+            if mic {
+                tr("Voice focus", "Чёткая речь")
+            } else {
+                tr("Dialogue", "Диалоги")
+            },
             Fx {
                 denoise: if mic { 70. } else { 0. },
                 highpass: 78.,
@@ -35,14 +40,14 @@ fn presets(mic: bool) -> [(&'static str, Fx); 6] {
             },
         ),
         (
-            "Low rumble cut",
+            tr("Low rumble cut", "Без гула"),
             Fx {
                 highpass: if mic { 90. } else { 38. },
                 ..dry
             },
         ),
         (
-            "Night listening",
+            tr("Night listening", "Ночной режим"),
             Fx {
                 highpass: 50.,
                 threshold: -26.,
@@ -56,9 +61,9 @@ fn presets(mic: bool) -> [(&'static str, Fx); 6] {
                 ..dry
             },
         ),
-        ("Studio room", room),
+        (tr("Studio room", "Студия"), room),
         (
-            "Concert hall",
+            tr("Concert hall", "Концертный зал"),
             Fx {
                 reverb: 21.,
                 decay: 2.8,
@@ -100,13 +105,13 @@ const STAGES: [Stage; 6] = [Filters, Expander, Compressor, Reverb, Imaging, Limi
 impl Stage {
     fn title(self, mic: bool) -> &'static str {
         match self {
-            Filters if mic => "Voice cleanup",
-            Filters => "Filters",
-            Expander => "Expander",
-            Compressor => "Compressor",
-            Imaging => "Stereo imaging",
-            Reverb => "Reverb",
-            Limiter => "Peak limiter",
+            Filters if mic => tr("Voice cleanup", "Очистка голоса"),
+            Filters => tr("Filters", "Фильтры"),
+            Expander => tr("Expander", "Экспандер"),
+            Compressor => tr("Compressor", "Компрессор"),
+            Imaging => tr("Stereo imaging", "Стереобаза"),
+            Reverb => tr("Reverb", "Реверберация"),
+            Limiter => tr("Peak limiter", "Лимитер"),
         }
     }
 
@@ -467,11 +472,14 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
     p.text(
         at(0., 16.),
         Align2::LEFT_CENTER,
-        "Effects",
+        tr("Effects", "Эффекты"),
         FontId::proportional(22. * s),
         pal.fg,
     );
-    for (i, title) in ["Output", "Microphone"].iter().enumerate() {
+    for (i, title) in [tr("Output", "Выход"), tr("Microphone", "Микрофон")]
+        .iter()
+        .enumerate()
+    {
         if button(
             ui,
             rect(125. + i as f32 * 119., 0., 111.),
@@ -495,11 +503,15 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
             ui,
             rect(w - 158., 0., 158.),
             if mic {
-                if active { "Input on" } else { "Select input" }
+                if active {
+                    tr("Input on", "Вход включён")
+                } else {
+                    tr("Select input", "Выбрать вход")
+                }
             } else if active {
-                "Processing on"
+                tr("Processing on", "Обработка включена")
             } else {
-                "Enable output"
+                tr("Enable output", "Включить выход")
             },
             active,
             s,
@@ -520,23 +532,32 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
     if button(
         ui,
         rect(w - 272., 0., 105.),
-        "Bypass all",
+        tr("Bypass all", "Обход всего"),
         eq.settings.bypass,
         s,
     )
-    .on_hover_text("Bypass EQ and all effects")
+    .on_hover_text(tr(
+        "Bypass EQ and all effects",
+        "Обойти эквалайзер и все эффекты",
+    ))
     .clicked()
     {
         eq.settings.bypass ^= true;
     }
-    let mut choice = crate::console::reset_action(ui, rect(w - 390., 0., 110.), "Reset FX", s)
-        .then_some(Some(0));
+    let mut choice = crate::console::reset_action(
+        ui,
+        rect(w - 390., 0., 110.),
+        "Reset FX",
+        tr("Reset FX", "Сброс FX"),
+        s,
+    )
+    .then_some(Some(0));
     let presets = presets(mic);
     let current = presets.iter().position(|(_, fx)| *fx == eq.settings.fx);
     let menu = rect(376., 0., 182.);
     let mut child = ui.new_child(UiBuilder::new().max_rect(menu));
     crate::theme::dropdown(&mut child, "fx-preset", menu, s)
-        .selected_text(current.map_or("Custom", |i| presets[i].0))
+        .selected_text(current.map_or(tr("Custom", "Свой"), |i| presets[i].0))
         .show_ui(&mut child, |ui| {
             for (i, (name, _)) in presets.iter().enumerate() {
                 if ui.selectable_label(current == Some(i), *name).clicked() {
@@ -544,7 +565,9 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
                 }
             }
             if (current.is_none() || eq.custom.fx.is_some())
-                && ui.selectable_label(current.is_none(), "Custom").clicked()
+                && ui
+                    .selectable_label(current.is_none(), tr("Custom", "Свой"))
+                    .clicked()
             {
                 choice = Some(None);
             }
@@ -627,34 +650,52 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
     let col = split + 28.;
     let (graph, axis, hint) = match module {
         Filters => (
-            "Filter response  /  dB",
-            "Frequency  /  Hz",
-            "Drag the low or high cut. Both slopes are 12 dB/oct.",
+            tr("Filter response  /  dB", "АЧХ фильтров  /  дБ"),
+            tr("Frequency  /  Hz", "Частота  /  Гц"),
+            tr(
+                "Drag the low or high cut. Both slopes are 12 dB/oct.",
+                "Перетащите границу среза НЧ или ВЧ. Крутизна обоих — 12 дБ/окт.",
+            ),
         ),
         Expander => (
-            "Output  /  dBFS",
-            "Input  /  dBFS",
-            "Drag the threshold. Quieter signals fall below the diagonal.",
+            tr("Output  /  dBFS", "Выход  /  dBFS"),
+            tr("Input  /  dBFS", "Вход  /  dBFS"),
+            tr(
+                "Drag the threshold. Quieter signals fall below the diagonal.",
+                "Сдвиньте порог. Тихие сигналы окажутся ниже диагонали.",
+            ),
         ),
         Compressor => (
-            "Output  /  dBFS",
-            "Input  /  dBFS",
-            "Drag the threshold to set where compression starts.",
+            tr("Output  /  dBFS", "Выход  /  dBFS"),
+            tr("Input  /  dBFS", "Вход  /  dBFS"),
+            tr(
+                "Drag the threshold to set where compression starts.",
+                "Сдвиньте порог, чтобы задать начало компрессии.",
+            ),
         ),
         Imaging => (
-            "Side gain  /  %",
-            "Frequency  /  Hz",
-            "Drag left or right for mono bass and up or down for width.",
+            tr("Side gain  /  %", "Уровень Side  /  %"),
+            tr("Frequency  /  Hz", "Частота  /  Гц"),
+            tr(
+                "Drag left or right for mono bass and up or down for width.",
+                "По горизонтали — частота баса в моно, по вертикали — ширина.",
+            ),
         ),
         Reverb => (
-            "Wet envelope  /  %",
-            "Time  /  seconds",
-            "Drag vertically for mix. Decay is the time to fall by 60 dB.",
+            tr("Wet envelope  /  %", "Огибающая эффекта  /  %"),
+            tr("Time  /  seconds", "Время  /  с"),
+            tr(
+                "Drag vertically for mix. Decay is the time to fall by 60 dB.",
+                "По вертикали — доля эффекта. Затухание — время спада на 60 дБ.",
+            ),
         ),
         Limiter => (
-            "Output  /  dBFS",
-            "Input  /  dBFS",
-            "Drag vertically to enable limiting and set the peak ceiling.",
+            tr("Output  /  dBFS", "Выход  /  dBFS"),
+            tr("Input  /  dBFS", "Вход  /  dBFS"),
+            tr(
+                "Drag vertically to enable limiting and set the peak ceiling.",
+                "Ведите вверх или вниз, чтобы включить лимитер и задать предел.",
+            ),
         ),
     };
     for (x, title) in [(0., graph), (col, module.title(mic))] {
@@ -670,16 +711,29 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
     if button(
         ui,
         rect(w - 222., 108., 94.),
-        if *bypass { "Bypassed" } else { "Bypass" },
+        if *bypass {
+            tr("Bypassed", "В обход")
+        } else {
+            tr("Bypass", "Обход")
+        },
         *bypass,
         s,
     )
-    .on_hover_text("Bypass this stage and keep its controls in the profile.")
+    .on_hover_text(tr(
+        "Bypass this stage and keep its controls in the profile.",
+        "Обойти этот эффект, сохранив его настройки в профиле.",
+    ))
     .clicked()
     {
         *bypass ^= true;
     }
-    if crate::console::reset_action(ui, rect(w - 116., 108., 116.), "Reset stage", s) {
+    if crate::console::reset_action(
+        ui,
+        rect(w - 116., 108., 116.),
+        "Reset stage",
+        tr("Reset stage", "Сброс"),
+        s,
+    ) {
         module.reset(f);
         f.bypassed[module as usize] = false;
     }
@@ -743,7 +797,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         pal.muted,
     );
     let step = ((h - 315.) / 4.).clamp(38., 72.);
-    text(split - 358., 125., "Total reduction");
+    text(split - 358., 125., tr("Total reduction", "Ослабление"));
     let bar = Rect::from_min_size(at(split - 242., 121.), vec2(144., 8.) * s);
     p.rect_filled(bar, 1., pal.line);
     if let Some(db) = reduction {
@@ -762,18 +816,20 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
     p.text(
         at(split - 20., 125.),
         Align2::RIGHT_CENTER,
-        reduction.map_or("— dB".into(), |v| format!("{v:.1} dB")),
+        reduction.map_or(tr("— dB", "— дБ").into(), |v| {
+            format!("{v:.1}{}", tr(" dB", " дБ"))
+        }),
         FontId::monospace(13. * s),
         pal.fg,
     );
     let field = |ui: &mut Ui,
                  n: f32,
-                 name: &str,
+                 (name, label): (&'static str, &'static str),
                  v: &mut f32,
                  (low, high, init): (f32, f32, f32),
                  unit: &str| {
         let y = 214. + n * step;
-        text(col, y, name);
+        text(col, y, tr(name, label));
         let rail = Rect::from_min_max(at(col + 120., y - 13.), at(w - 112., y + 13.));
         let drag = ui
             .interact(
@@ -846,31 +902,54 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
     };
     match module {
         Filters => {
-            field(ui, 0., "Low cut", &mut f.highpass, (0., 250., 0.), " Hz");
+            field(
+                ui,
+                0.,
+                ("Low cut", "Срез НЧ"),
+                &mut f.highpass,
+                (0., 250., 0.),
+                tr(" Hz", " Гц"),
+            );
             field(
                 ui,
                 1.,
-                "High cut",
+                ("High cut", "Срез ВЧ"),
                 &mut f.lowpass,
                 (1000., 20000., 20000.),
-                " Hz",
+                tr(" Hz", " Гц"),
             );
             if mic {
-                field(ui, 2., "RNNoise", &mut f.denoise, (0., 100., 0.), " %");
+                field(
+                    ui,
+                    2.,
+                    ("RNNoise", "RNNoise"),
+                    &mut f.denoise,
+                    (0., 100., 0.),
+                    " %",
+                );
                 text(
                     col,
                     214. + step * 3.,
                     if f.denoise > 0. {
-                        "RNNoise enabled   /   30 ms latency at 48 kHz"
+                        tr(
+                            "RNNoise enabled   /   30 ms latency at 48 kHz",
+                            "RNNoise включён   /   Задержка 30 мс при 48 кГц",
+                        )
                     } else {
-                        "RNNoise off   /   Increase to suppress background noise"
+                        tr(
+                            "RNNoise off   /   Increase to suppress background noise",
+                            "RNNoise выключен   /   Увеличьте значение для подавления шума",
+                        )
                     },
                 );
             } else {
                 text(
                     col,
                     214. + step * 2.,
-                    "12 dB/octave   ·   Set to 0 Hz and 20 kHz to disable.",
+                    tr(
+                        "12 dB/octave   ·   Set to 0 Hz and 20 kHz to disable.",
+                        "12 дБ/окт.   ·   Для отключения задайте 0 Гц и 20 кГц.",
+                    ),
                 );
             }
         }
@@ -878,74 +957,164 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
             field(
                 ui,
                 0.,
-                "Threshold",
+                ("Threshold", "Порог"),
                 &mut f.exp_threshold,
                 (-80., 0., -50.),
-                " dB",
+                tr(" dB", " дБ"),
             );
-            field(ui, 1., "Ratio", &mut f.exp_ratio, (1., 8., 1.), " : 1");
+            field(
+                ui,
+                1.,
+                ("Ratio", "Отношение"),
+                &mut f.exp_ratio,
+                (1., 8., 1.),
+                " : 1",
+            );
             field(
                 ui,
                 2.,
-                "Release",
+                ("Release", "Спад"),
                 &mut f.exp_release,
                 (20., 1000., 180.),
-                " ms",
+                tr(" ms", " мс"),
             );
             text(
                 col,
                 214. + step * 3.,
-                "Downward expansion   /   1 ms attack   /   80 dB max cut",
+                tr(
+                    "Downward expansion   /   1 ms attack   /   80 dB max cut",
+                    "Экспандер   /   Атака 1 мс   /   Ослабление до 80 дБ",
+                ),
             );
         }
         Imaging => {
-            field(ui, 0., "Width", &mut f.stereo_width, (0., 200., 100.), " %");
-            field(ui, 1., "Mono bass", &mut f.mono_bass, (0., 300., 0.), " Hz");
+            field(
+                ui,
+                0.,
+                ("Width", "Ширина"),
+                &mut f.stereo_width,
+                (0., 200., 100.),
+                " %",
+            );
+            field(
+                ui,
+                1.,
+                ("Mono bass", "Бас в моно"),
+                &mut f.mono_bass,
+                (0., 300., 0.),
+                tr(" Hz", " Гц"),
+            );
             text(
                 col,
                 214. + step * 2.,
-                "Mid stays at unity. Width scales the Side channel.",
+                tr(
+                    "Mid stays at unity. Width scales the Side channel.",
+                    "Ширина меняет уровень Side. Уровень Mid остаётся прежним.",
+                ),
             );
             text(
                 col,
                 214. + step * 3.,
-                "0% is mono. Set mono bass to 0 Hz to disable the cut.",
+                tr(
+                    "0% is mono. Set mono bass to 0 Hz to disable the cut.",
+                    "0% — моно. При 0 Гц бас остаётся в стерео.",
+                ),
             );
         }
         Compressor => {
             field(
                 ui,
                 0.,
-                "Threshold",
+                ("Threshold", "Порог"),
                 &mut f.threshold,
                 (-60., 0., -18.),
-                " dB",
+                tr(" dB", " дБ"),
             );
-            field(ui, 1., "Ratio", &mut f.ratio, (1., 12., 1.), " : 1");
-            field(ui, 2., "Attack", &mut f.attack, (1., 100., 10.), " ms");
-            field(ui, 3., "Release", &mut f.release, (20., 1000., 120.), " ms");
-            field(ui, 4., "Makeup", &mut f.makeup, (-12., 12., 0.), " dB");
-        }
-        Reverb => {
-            field(ui, 0., "Mix", &mut f.reverb, (0., 100., 0.), " %");
-            field(ui, 1., "Pre-delay", &mut f.predelay, (0., 120., 18.), " ms");
-            field(ui, 2., "Decay", &mut f.decay, (0.2, 6., 1.4), " s");
+            field(
+                ui,
+                1.,
+                ("Ratio", "Отношение"),
+                &mut f.ratio,
+                (1., 12., 1.),
+                " : 1",
+            );
+            field(
+                ui,
+                2.,
+                ("Attack", "Атака"),
+                &mut f.attack,
+                (1., 100., 10.),
+                tr(" ms", " мс"),
+            );
             field(
                 ui,
                 3.,
-                "Damping",
+                ("Release", "Спад"),
+                &mut f.release,
+                (20., 1000., 120.),
+                tr(" ms", " мс"),
+            );
+            field(
+                ui,
+                4.,
+                ("Makeup", "Компенсация"),
+                &mut f.makeup,
+                (-12., 12., 0.),
+                tr(" dB", " дБ"),
+            );
+        }
+        Reverb => {
+            field(
+                ui,
+                0.,
+                ("Mix", "Доля эффекта"),
+                &mut f.reverb,
+                (0., 100., 0.),
+                " %",
+            );
+            field(
+                ui,
+                1.,
+                ("Pre-delay", "Предзадержка"),
+                &mut f.predelay,
+                (0., 120., 18.),
+                tr(" ms", " мс"),
+            );
+            field(
+                ui,
+                2.,
+                ("Decay", "Затухание"),
+                &mut f.decay,
+                (0.2, 6., 1.4),
+                tr(" s", " с"),
+            );
+            field(
+                ui,
+                3.,
+                ("Damping", "Гашение ВЧ"),
                 &mut f.damping,
                 (1000., 18000., 6500.),
-                " Hz",
+                tr(" Hz", " Гц"),
             );
-            field(ui, 4., "Stereo width", &mut f.width, (0., 150., 100.), " %");
+            field(
+                ui,
+                4.,
+                ("Stereo width", "Стереобаза"),
+                &mut f.width,
+                (0., 150., 100.),
+                " %",
+            );
         }
         Limiter => {
-            text(col, 214., "Peak limiter");
+            text(col, 214., tr("Peak limiter", "Лимитер"));
             if button(
                 ui,
                 rect(w - 94., 198., 94.),
-                if f.limiter { "On" } else { "Off" },
+                if f.limiter {
+                    tr("On", "Вкл.")
+                } else {
+                    tr("Off", "Выкл.")
+                },
                 f.limiter,
                 s,
             )
@@ -953,42 +1122,33 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
             {
                 f.limiter ^= true;
             }
-            field(ui, 1., "Ceiling", &mut f.ceiling, (-12., 0., -1.), " dB");
+            field(
+                ui,
+                1.,
+                ("Ceiling", "Предел"),
+                &mut f.ceiling,
+                (-12., 0., -1.),
+                tr(" dB", " дБ"),
+            );
             field(
                 ui,
                 2.,
-                "Release",
+                ("Release", "Спад"),
                 &mut f.limit_release,
                 (20., 1000., 120.),
-                " ms",
+                tr(" ms", " мс"),
             );
             text(
                 col,
                 214. + step * 3.,
-                "Sample peak ceiling applies before Master.",
+                tr(
+                    "Sample peak ceiling applies before Master.",
+                    "Лимитер ограничивает пики отсчётов до мастер-фейдера.",
+                ),
             );
         }
     }
     p.hline(r.x_range(), at(0., h - 46.).y, Stroke::new(s, pal.line));
-    text(
-        0.,
-        h - 21.,
-        if matches!(app.source, Source::Replay(_)) {
-            "Demo    /    MIDI and audio disabled"
-        } else if !mic && !app.session.audio_error.is_empty() {
-            &app.session.audio_error
-        } else if !active {
-            "Inactive signal path   /   Changes are saved to this profile"
-        } else if eq.settings.muted {
-            "Muted"
-        } else if eq.settings.bypass {
-            "Bypassed   /   EQ and effects are dry"
-        } else if mic {
-            "Microphone   /   Post FX"
-        } else {
-            "Stereo output   /   Post FX"
-        },
-    );
     if let Some(stats) = app.session.analyzer.stereo() {
         crate::panel::stereo_readout(&p, at(w, h - 21.), s, stats);
     }

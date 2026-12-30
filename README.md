@@ -2,13 +2,21 @@
 
 FaderQ was built for the **Zoom R8 on EndeavourOS Linux** with PipeWire. Control individual apps, shape playback with a parametric equalizer and send a processed microphone to calls or recordings. Use the mouse and keyboard or connect a Zoom R8.
 
-![FaderQ running without MIDI, showing the Clarity EQ curve, live spectrum and stereo meters](docs/images/equalizer.png)
+![FaderQ running without MIDI, showing the Vocals EQ curve, live spectrum and stereo meters](docs/images/equalizer.png)
 
 [Quick start](docs/QUICKSTART.md) · [Effects guide](docs/QUICKSTART.md#voice-and-output-effects) · [Changelog](CHANGELOG.md) · [Build and test](CONTRIBUTING.md)
 
 **[Windows x64](docs/WINDOWS.md)** · Native Core Audio mixer with per-app controls, MIDI and a system tray. EQ, effects and virtual devices currently require Linux.
 
 [Download FaderQ 1.0.1](https://github.com/Excezzzz/FaderQ/releases) · [Tested platforms and controller modes](docs/NOTES.md)
+
+## Screenshots
+
+These are unedited screenshots of the Linux app built from this branch. The equalizer above and the compressor below show a live pink noise test on an isolated PipeWire server. The mixer and Russian settings use the built-in demo. The latest packaged release may differ.
+
+| Mixer | Compressor | Settings in Russian |
+| --- | --- | --- |
+| [![Mixer in demo mode](docs/images/mixer.png)](docs/images/mixer.png) | [![Compressor controls with live meters](docs/images/effects.png)](docs/images/effects.png) | [![Russian interface in demo mode](docs/images/settings-ru.png)](docs/images/settings-ru.png) |
 
 ## Try it on Linux
 

@@ -1,3 +1,4 @@
+use crate::i18n::t as tr;
 // Acoustic setup uses only short-window statistics from the existing input
 // meter. No raw samples are retained or sent to the playback device.
 use crate::{eq::Fx, output::MicChannel};
@@ -21,7 +22,7 @@ enum Stage {
     #[default]
     Idle,
     Measuring(Instant),
-    Problem(&'static str),
+    Problem((&'static str, &'static str)),
     Review {
         noise: f32,
         voice: f32,
@@ -57,7 +58,10 @@ impl Calibration {
                 }
                 let x = f32::from_le_bytes(*sample);
                 if !x.is_finite() {
-                    self.state = Stage::Problem("Invalid input sample. Check the source.");
+                    self.state = Stage::Problem((
+                        "Invalid input sample. Check the source.",
+                        "Ошибка входного сигнала. Проверьте источник.",
+                    ));
                     return;
                 }
                 self.peak = self.peak.max(x.abs());
@@ -79,7 +83,10 @@ impl Calibration {
 
     fn result(&self) -> Stage {
         if self.peak >= 0.99 {
-            return Stage::Problem("Input clipping. Lower the microphone gain and try again.");
+            return Stage::Problem((
+                "Input clipping. Lower the microphone gain and try again.",
+                "Перегрузка на входе. Уменьшите усиление микрофона и повторите тест.",
+            ));
         }
         let mut silence = self.blocks[..QUIET].to_vec();
         silence.sort_unstable_by(f32::total_cmp);
@@ -90,9 +97,10 @@ impl Calibration {
             .filter(|v| *v > (noise + 9.).max(-58.))
             .collect();
         if active.len() < 20 {
-            return Stage::Problem(
+            return Stage::Problem((
                 "Not enough speech above the room noise. Move closer and repeat.",
-            );
+                "Голос плохо слышен на фоне шума. Подойдите ближе к микрофону и повторите тест.",
+            ));
         }
         active.sort_unstable_by(f32::total_cmp);
         let rank = |pct| active[(active.len() - 1) * pct / 100];
@@ -155,71 +163,101 @@ impl Calibration {
         let mut width = 124.;
         let text = match self.state {
             Stage::Idle => {
-                if button(ui, 0., 114., "Auto setup") {
+                if button(ui, 0., 114., tr("Auto setup", "Автонастройка")) {
                     self.start(channel);
                 }
-                "Input active    /    Auto setup measures 2 s of room noise, then 5 s of speech."
+                tr("Input active    /    Auto setup measures 2 s of room noise, then 5 s of speech.", "Вход включён    /    Автонастройка займёт 7 с. Сначала 2 с тишины, затем 5 с речи.")
                     .to_string()
             }
             Stage::Measuring(start) => {
                 let n = self.blocks.len();
                 let (msg, bound) = if n < QUIET {
-                    ("Stay quiet", QUIET)
+                    (tr("Stay quiet", "Соблюдайте тишину"), QUIET)
                 } else {
-                    ("Speak at your normal level", TOTAL)
+                    (
+                        tr("Speak at your normal level", "Говорите как обычно"),
+                        TOTAL,
+                    )
                 };
-                if button(ui, 0., 100., "Cancel") {
+                if button(ui, 0., 100., tr("Cancel", "Отмена")) {
                     *self = Self::default();
                 } else if start.elapsed() > Duration::from_secs(12) {
-                    self.state = Stage::Problem("Input timed out. Check the microphone.");
+                    self.state = Stage::Problem((
+                        "Input timed out. Check the microphone.",
+                        "Нет входного сигнала. Проверьте микрофон.",
+                    ));
                 }
-                format!("{msg}    /    {:.1} s remaining", (bound - n) as f32 / 20.)
+                let seconds = (bound - n) as f32 / 20.;
+                if crate::i18n::ru() {
+                    format!("{msg}    /    Осталось {seconds:.1} с")
+                } else {
+                    format!("{msg}    /    {seconds:.1} s remaining")
+                }
             }
-            Stage::Problem(msg) => {
-                width = 194.;
-                if button(ui, 0., 82., "Retry") {
-                    self.start(channel);
-                }
-                if button(ui, 92., 82., "Dismiss") {
-                    *self = Self::default();
-                }
-                msg.into()
+            Stage::Problem((en, ru)) => {
+                crate::notices::post(tr(en, ru), true);
+                *self = Self::default();
+                String::new()
             }
             Stage::Review {
                 noise,
                 voice,
                 settings,
             } => {
-                width = 194.;
-                if button(ui, 0., 82., "Apply")
+                width = 212.;
+                if button(ui, 0., 98., tr("Apply", "Применить"))
                     && let Some(after) = self.proposal(fx)
                 {
                     self.state = Stage::Applied { before: *fx, after };
                     *fx = after;
-                } else if button(ui, 92., 82., "Cancel") {
+                    crate::notices::post(
+                        tr(
+                            "Microphone settings applied",
+                            "Настройки микрофона применены",
+                        ),
+                        false,
+                    );
+                } else if button(ui, 108., 90., tr("Cancel", "Отмена")) {
                     *self = Self::default();
                 }
-                format!(
-                    "Room {noise:.0} / Voice {voice:.0} dBFS   ·   RNNoise {:.0}%   ·   Low cut 75 Hz   ·   {:.0} dB  {:.1}:1  {:.0} ms   ·   Limiter on",
-                    settings.denoise, settings.threshold, settings.ratio, settings.release
-                )
+                if crate::i18n::ru() {
+                    format!(
+                        "Шум {noise:.0} / Голос {voice:.0} dBFS   ·   RNNoise {:.0}%   ·   Срез НЧ 75 Гц   ·   {:.0} дБ  {:.1}:1  {:.0} мс   ·   Лимитер вкл.",
+                        settings.denoise, settings.threshold, settings.ratio, settings.release
+                    )
+                } else {
+                    format!(
+                        "Room {noise:.0} / Voice {voice:.0} dBFS   ·   RNNoise {:.0}%   ·   Low cut 75 Hz   ·   {:.0} dB  {:.1}:1  {:.0} ms   ·   Limiter on",
+                        settings.denoise, settings.threshold, settings.ratio, settings.release
+                    )
+                }
             }
             Stage::Applied { before, after } => {
-                width = 194.;
+                width = 212.;
                 if after != *fx {
                     *self = Self::default();
-                } else if button(ui, 0., 82., "Undo") {
+                } else if button(ui, 0., 98., tr("Undo", "Отменить")) {
                     *fx = before;
+                    crate::notices::post(
+                        tr(
+                            "Microphone settings restored",
+                            "Настройки микрофона восстановлены",
+                        ),
+                        false,
+                    );
                     *self = Self::default();
-                } else if button(ui, 92., 82., "Done") {
+                } else if button(ui, 108., 90., tr("Done", "Готово")) {
                     *self = Self::default();
                 }
-                "Applied to microphone effects. Check Voice FX or use Test to listen.".into()
+                String::new()
             }
         };
-        let galley = ui
-            .painter()
-            .layout_no_wrap(text, FontId::proportional(13. * s), pal.fg);
+        let galley = ui.painter().layout(
+            text,
+            FontId::proportional(13. * s),
+            pal.fg,
+            (r.width() - width * s).max(1.),
+        );
         ui.painter()
             .with_clip_rect(Rect::from_min_max(r.min, r.max - vec2(width * s, 0.)))
             .galley(

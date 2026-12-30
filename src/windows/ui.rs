@@ -1,8 +1,10 @@
 use crate::{
     audio::{Audio, Channel, Snapshot},
     controller::Controller,
+    i18n::t,
     icons::{self, Icon},
     identity,
+    notices::Center,
     session::{MAX_STRIPS, Preferences},
     theme::{self, Palette},
     tray::{Action, Tray},
@@ -23,6 +25,14 @@ pub fn run() -> eframe::Result {
         options,
         Box::new(|cc| {
             let tray = Tray::new(cc.egui_ctx.clone());
+            let mut notices = Center::default();
+            notices.start();
+            if let Err(err) = &tray {
+                notices.error(format!(
+                    "{} · {err}",
+                    t("System tray unavailable", "Системный трей недоступен")
+                ));
+            }
             let flag = |name: &str| std::env::args_os().any(|arg| arg == name);
             Ok(Box::new(App {
                 start_hidden: flag("--background") && tray.is_ok(),
@@ -32,7 +42,7 @@ pub fn run() -> eframe::Result {
                 audio: Audio::new(),
                 controller: Controller::new(),
                 settings: false,
-                save_error: None,
+                notices,
                 quitting: false,
             }))
         }),
@@ -47,7 +57,7 @@ struct App {
     start_hidden: bool,
     no_midi: bool,
     settings: bool,
-    save_error: Option<String>,
+    notices: Center,
     quitting: bool,
 }
 
@@ -116,13 +126,13 @@ impl App {
                 );
 
                 for (settings, icon, name, key) in [
-                    (false, Icon::Mixer, "Mixer", Key::F2),
-                    (true, Icon::Settings, "Settings", Key::F5),
+                    (false, Icon::Mixer, t("Mixer", "Микшер"), Key::F2),
+                    (true, Icon::Settings, t("Settings", "Настройки"), Key::F5),
                 ] {
                     let y = if settings { r.height() - 36. } else { 99. };
                     let row = Rect::from_center_size(at(77., y), vec2(138., 40.));
                     let response = ui
-                        .interact(row, Id::new(name), Sense::click())
+                        .interact(row, Id::new(("sidebar", settings)), Sense::click())
                         .on_hover_cursor(CursorIcon::PointingHand);
                     if response.clicked() || ctx.input(|i| i.key_pressed(key)) {
                         self.settings = settings;
@@ -142,14 +152,14 @@ impl App {
                     }
                     icons::draw(p, at(28., y), icon, 0.9, ink);
                     p.text(
-                        at(50., y),
+                        at(43., y),
                         Align2::LEFT_CENTER,
                         name,
                         FontId::proportional(14.),
                         ink,
                     );
                     p.text(
-                        at(133., y),
+                        at(139., y),
                         Align2::RIGHT_CENTER,
                         key.name(),
                         FontId::monospace(11.),
@@ -159,39 +169,53 @@ impl App {
             });
     }
 
+    fn save(&mut self) {
+        if let Err(err) = self.prefs.save() {
+            self.notices.error(format!(
+                "{} · {err}",
+                t("Could not save settings", "Не удалось сохранить настройки")
+            ));
+        }
+    }
+
     fn preferences(&mut self, ui: &mut Ui, c: Palette) {
         let prefs = &mut self.prefs;
         let mut changed = false;
         ui.spacing_mut().item_spacing = vec2(12., 12.);
-        ui.label(RichText::new("Appearance").strong());
+        self.notices.settings(ui);
+        ui.separator();
+        ui.label(RichText::new(t("Appearance", "Оформление")).strong());
         ui.horizontal(|ui| {
-            ui.label("Theme");
+            ui.label(t("Theme", "Тема"));
             changed |= ui
-                .selectable_value(&mut prefs.light, false, "Dark")
+                .selectable_value(&mut prefs.light, false, t("Dark", "Тёмная"))
                 .changed();
             changed |= ui
-                .selectable_value(&mut prefs.light, true, "Light")
+                .selectable_value(&mut prefs.light, true, t("Light", "Светлая"))
                 .changed();
         });
         let before = prefs.accent;
         crate::color_picker::show(ui, &mut prefs.accent, 1.);
         changed |= before != prefs.accent;
         changed |= ui
-            .checkbox(&mut prefs.reduced_motion, "Reduce motion")
+            .checkbox(
+                &mut prefs.reduced_motion,
+                t("Reduce motion", "Сократить анимацию"),
+            )
             .changed();
         changed |= ui
             .add_enabled(
                 !prefs.reduced_motion,
                 Slider::new(&mut prefs.motion_speed, 50..=200)
                     .suffix("%")
-                    .text("Animation speed"),
+                    .text(t("Animation speed", "Скорость анимации")),
             )
             .changed();
         ui.separator();
-        ui.label(RichText::new("Mixer").strong());
+        ui.label(RichText::new(t("Mixer", "Микшер")).strong());
         let old_count = prefs.app_strips;
         ui.horizontal(|ui| {
-            ui.label("App channels");
+            ui.label(t("App channels", "Каналы приложений"));
             let count = ui.add(
                 DragValue::new(&mut prefs.app_strips)
                     .range(1..=MAX_STRIPS)
@@ -199,7 +223,10 @@ impl App {
             );
             changed |= count.drag_stopped() || (count.changed() && !count.dragged());
             if ui
-                .add_enabled(prefs.app_strips < MAX_STRIPS, Button::new("+ Add channel"))
+                .add_enabled(
+                    prefs.app_strips < MAX_STRIPS,
+                    Button::new(t("+ Add channel", "+ Добавить канал")),
+                )
                 .clicked()
             {
                 prefs.app_strips += 1;
@@ -211,17 +238,37 @@ impl App {
                 self.tray.is_ok(),
                 Checkbox::new(
                     &mut prefs.background,
-                    "Keep running in the system tray when closed",
+                    t(
+                        "Keep running in the system tray when closed",
+                        "При закрытии окна оставлять FaderQ в трее",
+                    ),
                 ),
             )
             .changed();
-        ui.label(RichText::new("Press Ctrl+Q to quit FaderQ.").color(c.muted));
-        if self.no_midi {
-            ui.label("MIDI disabled for this session by --no-midi");
-        } else {
-            changed |= ui
-                .checkbox(&mut prefs.midi, "Enable MIDI control")
-                .changed();
+        ui.label(
+            RichText::new(t(
+                "Press Ctrl+Q to quit FaderQ.",
+                "Для выхода из FaderQ нажмите Ctrl+Q.",
+            ))
+            .color(c.muted),
+        );
+        let mut midi = prefs.midi && !self.no_midi;
+        if ui
+            .add_enabled(
+                !self.no_midi,
+                Checkbox::new(
+                    &mut midi,
+                    t("Enable MIDI control", "Включить управление по MIDI"),
+                ),
+            )
+            .on_disabled_hover_text(t(
+                "MIDI disabled for this session by --no-midi",
+                "MIDI отключён для этого сеанса параметром --no-midi",
+            ))
+            .changed()
+        {
+            prefs.midi = midi;
+            changed = true;
         }
         if old_count != prefs.app_strips {
             self.controller.learn.cancel();
@@ -233,7 +280,7 @@ impl App {
             self.controller.learn.cancel();
         }
         if changed {
-            self.save_error = prefs.save().err();
+            self.save();
         }
     }
 }
@@ -249,7 +296,10 @@ impl eframe::App for App {
             &snapshot,
             &self.audio,
             ctx,
+            &mut self.notices,
         );
+        self.notices
+            .track("audio", snapshot.error.as_deref().unwrap_or_default(), true);
         ctx.request_repaint_after(Duration::from_millis(33));
         theme::animate(ctx, &self.prefs);
         let c = theme::palette(ctx);
@@ -266,45 +316,30 @@ impl eframe::App for App {
             .frame(Frame::NONE.fill(c.bg).inner_margin(20))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.heading(if self.settings { "Settings" } else { "Mixer" });
+                    ui.heading(if self.settings {
+                        t("Settings", "Настройки")
+                    } else {
+                        t("Mixer", "Микшер")
+                    });
                     if !self.settings {
                         added = ui
                             .add_enabled(
                                 self.prefs.app_strips < MAX_STRIPS,
-                                Button::new("+ Add channel"),
+                                Button::new(t("+ Add channel", "+ Добавить канал")),
                             )
                             .clicked();
                         if added {
                             self.prefs.app_strips += 1;
                             self.controller.resize(self.prefs.app_strips);
-                            self.save_error = self.prefs.save().err();
-                        }
-                        let hidden = snapshot
-                            .channels
-                            .len()
-                            .saturating_sub(self.prefs.app_strips);
-                        if hidden > 0 {
-                            ui.small(format!("+{hidden} hidden"))
-                                .on_hover_text("Add channels to show more audio sessions");
+                            self.save();
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let status = self.controller.status();
-                        ui.add(Label::new(RichText::new(status).color(c.muted)).truncate())
-                            .on_hover_text(status);
+                        self.notices.bell(ui);
                     });
                 });
                 ui.add_space(10.);
                 ui.separator();
-                if let Err(err) = &self.tray {
-                    warning(ui, format!("System tray unavailable · {err}"));
-                }
-                if let Some(err) = &self.save_error {
-                    warning(ui, format!("Could not save settings · {err}"));
-                }
-                if let Some(err) = &snapshot.error {
-                    warning(ui, err.clone());
-                }
                 ui.add_space(10.);
                 theme::reveal(ui, Id::new("page"), self.settings as usize);
                 if self.settings {
@@ -313,12 +348,28 @@ impl eframe::App for App {
                     mixer(ui, &snapshot, &self.audio, c, &mut self.controller, added);
                 }
             });
+        let hidden = snapshot
+            .channels
+            .len()
+            .saturating_sub(self.prefs.app_strips);
+        let message = if hidden == 0 {
+            String::new()
+        } else {
+            format!(
+                "{} · {hidden}. {}",
+                t("Hidden audio sessions", "Скрытые аудиосеансы"),
+                t(
+                    "Add channels to show them.",
+                    "Добавьте каналы, чтобы их увидеть."
+                )
+            )
+        };
+        self.notices.track_warning("hidden_sessions", &message);
+        if self.notices.show(ctx) {
+            self.quitting = true;
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
     }
-}
-
-fn warning(ui: &mut Ui, message: String) {
-    ui.add(Label::new(RichText::new(&message).color(ui.visuals().error_fg_color)).truncate())
-        .on_hover_text(message);
 }
 
 fn mixer(
@@ -333,7 +384,10 @@ fn mixer(
     let width = 110.;
     let height = area.height() - 16.;
     let mut right = area.right();
-    for (channel, title) in [(&snapshot.master, "Master"), (&snapshot.mic, "Microphone")] {
+    for (channel, title) in [
+        (&snapshot.master, t("Master", "Мастер")),
+        (&snapshot.mic, t("Microphone", "Микрофон")),
+    ] {
         if let Some(ch) = channel {
             right -= width;
             let rect = Rect::from_min_size(pos2(right, area.top()), vec2(width, height));
@@ -363,11 +417,14 @@ fn mixer(
                 if !ui.is_rect_visible(rect) {
                     continue;
                 }
-                let title = format!("CH {:02}", i + 1);
+                let title = format!("{} {:02}", t("CH", "КН"), i + 1);
                 if let Some(ch) = controller.channel(snapshot, i) {
                     strip(ui, rect, ch, &title, audio, c, controller);
                 } else {
-                    for (dy, label, size) in [(10., title.as_str(), 12.), (33., "Available", 13.)] {
+                    for (dy, label, size) in [
+                        (10., title.as_str(), 12.),
+                        (33., t("Available", "Свободен"), 13.),
+                    ] {
                         ui.painter().text(
                             rect.center_top() + vec2(0., dy),
                             Align2::CENTER_CENTER,
@@ -458,8 +515,13 @@ fn strip(
         p.vline(x, y - 4.0..=y + 4., Stroke::new(1_f32, c.muted));
         p.circle_filled(pos2(lerp(range, (value + 1.) / 2.), y), 4., color);
         response.on_hover_text(format!(
-            "Pan {:+.0}% · Double-click to center",
-            value * 100.
+            "{} {:+.0}% · {}",
+            t("Pan", "Панорама"),
+            value * 100.,
+            t(
+                "Double-click to center",
+                "Дважды щёлкните для возврата в центр"
+            )
         ));
     }
 
@@ -530,7 +592,7 @@ fn strip(
             );
         }
         ui.interact(meter.expand(3.), id.with("meter"), Sense::hover())
-            .on_hover_text(format!("Peak {db:.1} dBFS"));
+            .on_hover_text(format!("{} {db:.1} dBFS", t("Peak", "Пик")));
     }
     p.text(
         pos2(x, bottom - 49.),
@@ -544,10 +606,10 @@ fn strip(
         .interact(mute, id.with("mute"), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
     let (label, fill, text) = if muted {
-        ("Muted", ui.visuals().error_fg_color, c.bg)
+        (t("Muted", "Заглушён"), ui.visuals().error_fg_color, c.bg)
     } else {
         (
-            "Mute",
+            t("Mute", "Без звука"),
             if response.hovered() {
                 c.hover
             } else {
@@ -625,8 +687,8 @@ fn horizontal_scroll_keeps_master_fixed() {
             .collect::<std::collections::HashMap<_, _>>()
     };
     let start = frame(&mut controller, vec![], false);
-    assert!(start.contains_key("CH 01"));
-    assert!(!start.contains_key("CH 08"));
+    assert!(start.contains_key(t("CH 01", "КН 01")));
+    assert!(!start.contains_key(t("CH 08", "КН 08")));
     let wheel = vec![
         Event::PointerMoved(pos2(100., 140.)),
         Event::MouseWheel {
@@ -637,11 +699,11 @@ fn horizontal_scroll_keeps_master_fixed() {
     ];
     frame(&mut controller, wheel, false);
     let scrolled = frame(&mut controller, vec![], false);
-    assert!(scrolled["CH 02"] < start["CH 02"]);
+    assert!(scrolled[t("CH 02", "КН 02")] < start[t("CH 02", "КН 02")]);
     controller.resize(9);
     let end = frame(&mut controller, vec![], true);
-    assert!(end.contains_key("CH 09"));
-    for label in ["Master", "Microphone"] {
+    assert!(end.contains_key(t("CH 09", "КН 09")));
+    for label in [t("Master", "Мастер"), t("Microphone", "Микрофон")] {
         assert_eq!(start[label], end[label]);
     }
 }

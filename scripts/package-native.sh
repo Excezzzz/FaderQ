@@ -63,7 +63,7 @@ Architecture: amd64
 Maintainer: Maltronic
 Section: sound
 Priority: optional
-Depends: libc6 (>= ${glibc#GLIBC_}), libgcc-s1, libasound2t64, libpipewire-0.3-0t64,
+Depends: curl, ca-certificates, libc6 (>= ${glibc#GLIBC_}), libgcc-s1, libasound2t64, libpipewire-0.3-0t64,
  libpipewire-0.3-modules, libspa-0.2-modules, libpulse0, pipewire-pulse, wireplumber,
  playerctl, coreutils, libxkbcommon0, libxkbcommon-x11-0, libgl1, libegl1,
  libwayland-client0, libwayland-egl1, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6

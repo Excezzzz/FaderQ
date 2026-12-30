@@ -9,6 +9,8 @@ Requires: /usr/bin/pipewire
 Requires: /usr/bin/pipewire-pulse
 Requires: /usr/bin/wireplumber
 Requires: /usr/bin/playerctl
+Requires: /usr/bin/curl
+Requires: ca-certificates
 Requires: libGL.so.1()(64bit)
 Requires: libEGL.so.1()(64bit)
 Requires: libxkbcommon.so.0()(64bit)

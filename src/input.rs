@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::{
     devices,
     midi::{Event, Key, Profile},
@@ -133,7 +134,7 @@ impl Live {
                 .into_iter()
                 .find(|p| devices::matches(target, p.port))
                 .unwrap_or(Profile {
-                    name: "Custom MIDI",
+                    name: t("Custom MIDI", "Свой MIDI-контроллер"),
                     port: "",
                     panel: None,
                     controls: Vec::new(),
@@ -143,15 +144,24 @@ impl Live {
             devices::profiles()
                 .into_iter()
                 .find(|m| ports.iter().any(|(_, name)| devices::matches(name, m.port)))
-                .ok_or("Waiting for supported MIDI input")?
+                .ok_or(t(
+                    "Waiting for supported MIDI input",
+                    "Ожидание поддерживаемого MIDI-входа",
+                ))?
         };
         let mut candidates = ports.into_iter().filter(|(_, name)| match selected {
             Some(s) => stable(name) == s,
             None => devices::matches(name, profile.port),
         });
-        let (port, name) = candidates.next().ok_or("MIDI port disconnected")?;
+        let (port, name) = candidates
+            .next()
+            .ok_or(t("MIDI port disconnected", "MIDI-порт отключён"))?;
         if candidates.next().is_some() {
-            return Err(format!("Multiple inputs match {}", profile.name));
+            return Err(format!(
+                "{} {}",
+                t("Multiple inputs match", "Найдено несколько входов для"),
+                profile.name
+            ));
         }
         let (tx, messages) = mpsc::channel();
         let input = MidiInput::new("FaderQ").map_err(|e| e.to_string())?;

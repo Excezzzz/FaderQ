@@ -1,8 +1,10 @@
 use crate::{
     audio::{Audio, Channel, Snapshot},
+    i18n::t,
     input::Live,
     learn::Action,
     midi::{self, Event, Key, Profile},
+    notices::Center,
     session::{DEFAULT_STRIPS, MAX_STRIPS},
     zoom,
 };
@@ -125,7 +127,6 @@ pub struct Controller {
     profile: Profile,
     input: Option<Live>,
     next: Instant,
-    status: String,
     pub learn: crate::learn::Learn,
     slots: Vec<Strip>,
     master: Strip,
@@ -140,16 +141,12 @@ impl Controller {
             profile,
             input: None,
             next: Instant::now(),
-            status: String::new(),
             learn: Default::default(),
             slots: vec![Strip::default(); DEFAULT_STRIPS],
             master: Strip::default(),
             mic: Strip::default(),
             pan_target: None,
         }
-    }
-    pub fn status(&self) -> &str {
-        &self.status
     }
     pub fn learn_ui(&mut self, ui: &mut eframe::egui::Ui, count: usize) {
         self.learn
@@ -245,12 +242,13 @@ impl Controller {
         s: &Snapshot,
         audio: &Audio,
         ctx: &eframe::egui::Context,
+        notices: &mut Center,
     ) {
         self.assign(s);
         if !enabled {
             self.learn.disconnected();
             self.input = None;
-            self.status = "MIDI off".into();
+            notices.track("midi", t("MIDI off", "MIDI отключён"), false);
             self.next = Instant::now();
             return;
         }
@@ -273,11 +271,26 @@ impl Controller {
                 }
                 match Live::connect(ctx.clone(), self.learn.port()) {
                     Ok((input, profile)) => {
-                        self.status = profile.name.into();
+                        notices.track(
+                            "midi",
+                            &format!(
+                                "{} · {}",
+                                t("MIDI connected", "MIDI подключён"),
+                                profile.name
+                            ),
+                            false,
+                        );
                         self.profile = profile;
                         self.input = Some(input);
                     }
-                    Err(e) => self.status = e,
+                    Err(e) => {
+                        let waiting = e
+                            == t(
+                                "Waiting for supported MIDI input",
+                                "Ожидание поддерживаемого MIDI-входа",
+                            );
+                        notices.track("midi", &e, !waiting);
+                    }
                 }
             }
         }

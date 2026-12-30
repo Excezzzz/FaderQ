@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use std::{cell::RefCell, collections::VecDeque, rc::Rc, thread, time::Duration};
 
 use eframe::egui::Context;
@@ -13,7 +14,7 @@ use windows::{
             WindowsAndMessaging::*,
         },
     },
-    core::{PCWSTR, w},
+    core::{HSTRING, PCWSTR, w},
 };
 
 const CLASS: PCWSTR = w!("FaderQ.Tray.3694b635-24fa-4828-a3ad-e78fcd5e0bb6");
@@ -62,7 +63,11 @@ pub fn single_instance() -> Result<Option<Instance>, String> {
             thread::sleep(Duration::from_millis(50));
         }
     }
-    Err("FaderQ is running but its tray window is unavailable.".into())
+    Err(t(
+        "FaderQ is running but its tray window is unavailable.",
+        "FaderQ уже запущен, но окно трея недоступно.",
+    )
+    .into())
 }
 
 pub enum Action {
@@ -156,7 +161,11 @@ impl Tray {
             }));
             ACTIVE.set(Some(tray.0.clone()));
             if !Shell_NotifyIconW(NIM_ADD, &tray.0.icon).as_bool() {
-                return Err("Could not add the FaderQ tray icon.".into());
+                return Err(t(
+                    "Could not add the FaderQ tray icon.",
+                    "Не удалось добавить значок FaderQ в трей.",
+                )
+                .into());
             }
             Ok(tray)
         }
@@ -215,8 +224,8 @@ fn popup(hwnd: HWND) -> Option<Action> {
         GetCursorPos(&mut pos).ok()?;
         let menu = CreatePopupMenu().ok()?;
         let mut action = None;
-        if AppendMenuW(menu, MF_STRING, 1, w!("Open")).is_ok()
-            && AppendMenuW(menu, MF_STRING, 2, w!("Quit")).is_ok()
+        if AppendMenuW(menu, MF_STRING, 1, &HSTRING::from(t("Open", "Открыть"))).is_ok()
+            && AppendMenuW(menu, MF_STRING, 2, &HSTRING::from(t("Quit", "Выйти"))).is_ok()
         {
             let _ = SetForegroundWindow(hwnd);
             let selected = TrackPopupMenu(
