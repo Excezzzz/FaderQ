@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>FaderQ</title>
+  <rect width="128" height="128" rx="28" fill="#080808"/>
+  <g transform="translate(16 16) scale(3)" fill="#f2f2f2">
+    <path d="M1 24 5 8H10L6 24Z M7 28 13 4H18L12 28Z M15 24 18 12H23L20 24Z"/>
+    <path fill="#75c5ff" d="M23 20 26 8H31L28 20Z"/>
+  </g>
+</svg>

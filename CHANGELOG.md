@@ -1,0 +1,35 @@
+# Changelog
+
+## 0.1.0-alpha.15
+
+- Added per-input MIDI Learn, six experimental controller layouts and up to 64 app strips.
+- Added Linux EQ band insertion, deletion and fader assignment for up to 16 bands, with fixed DSP capacity and real-time preset updates.
+- Added per-user Windows Setup, an uninstaller and Linux local data removal in Settings.
+- See [release notes](docs/NOTES.md) for platform differences and test coverage.
+
+## 0.1.0-alpha.14
+
+- Connected independent EQ handles with a smooth control spline. Cached the curve geometry during edits.
+- Crossfaded playback on startup, bypass and exit. Kept microphone mute immediate.
+- Added experimental Zoom R16/R24, Korg nanoKONTROL2 and AKAI MIDImix layouts.
+- Added a Windows x64 Core Audio mixer preview, a color picker with an eyedropper and revised settings search.
+- Added adjustable interface speed, a motion preview and smoother transitions for navigation, EQ points, faders, buttons and theme colors.
+- Included the GNU AGPL version 3 license in the Linux packages and portable archive.
+
+## 0.1.0-alpha.13
+
+- The window, tray, launcher and login entry now use the short name FaderQ.
+- Older login entries keep their background behavior after an upgrade.
+- The tray service shuts down explicitly when the application exits.
+
+## 0.1.0-alpha.12
+
+- Renamed MidiSoundDeck to FaderQ. The executable is now `faderq`.
+- Excluded older virtual outputs from routing targets.
+- Moved Quit to the tray menu. Ctrl+Q and `faderq --quit` remain available.
+
+## 0.1.0-alpha.11
+
+- Added stereo expansion, mono bass, a downward expander and independent compressor and limiter release times.
+- Added RMS and stereo correlation meters and saved per-stage bypass states in profiles.
+- Updated appearance controls with a meter preview, color swatches, hex input and RGB sliders.

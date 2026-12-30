@@ -1,0 +1,314 @@
+15:13:28.099373 Waiting for data. Press Ctrl+C to end.
+15:13:28.099431 Source  Event                  Ch  Data
+15:13:34.063593  24:0   Pitch bend              8, value -7424
+15:13:34.095556  24:0   Pitch bend              8, value -6272
+15:13:34.127259  24:0   Pitch bend              8, value -5120
+15:13:34.159118  24:0   Pitch bend              8, value -3328
+15:13:34.191072  24:0   Pitch bend              8, value -1664
+15:13:34.223116  24:0   Pitch bend              8, value -128
+15:13:34.255493  24:0   Pitch bend              8, value 1280
+15:13:34.287172  24:0   Pitch bend              8, value 2304
+15:13:34.318909  24:0   Pitch bend              8, value 3200
+15:13:34.350990  24:0   Pitch bend              8, value 3840
+15:13:34.382985  24:0   Pitch bend              8, value 4224
+15:13:34.542664  24:0   Pitch bend              8, value 3968
+15:13:34.574591  24:0   Pitch bend              8, value 3328
+15:13:34.606517  24:0   Pitch bend              8, value 2560
+15:13:34.638514  24:0   Pitch bend              8, value 1792
+15:13:34.670527  24:0   Pitch bend              8, value 1024
+15:13:34.702462  24:0   Pitch bend              8, value 256
+15:13:34.734430  24:0   Pitch bend              8, value -896
+15:13:34.766405  24:0   Pitch bend              8, value -2304
+15:13:34.798409  24:0   Pitch bend              8, value -3968
+15:13:34.830337  24:0   Pitch bend              8, value -5248
+15:13:34.862389  24:0   Pitch bend              8, value -6656
+15:13:34.894385  24:0   Pitch bend              8, value -8192
+15:13:35.405495  24:0   Pitch bend              8, value -6656
+15:13:35.438463  24:0   Pitch bend              8, value -4608
+15:13:35.469114  24:0   Pitch bend              8, value -2176
+15:13:35.501029  24:0   Pitch bend              8, value 768
+15:13:35.533070  24:0   Pitch bend              8, value 2688
+15:13:35.565421  24:0   Pitch bend              8, value 4480
+15:13:35.597392  24:0   Pitch bend              8, value 5935
+15:13:35.628854  24:0   Pitch bend              8, value 7129
+15:13:35.660870  24:0   Pitch bend              8, value 8191
+15:13:36.300077  24:0   Pitch bend              8, value 7527
+15:13:36.331948  24:0   Pitch bend              8, value 6465
+15:13:36.363979  24:0   Pitch bend              8, value 5404
+15:13:36.395943  24:0   Pitch bend              8, value 4224
+15:13:36.427954  24:0   Pitch bend              8, value 2432
+15:13:36.459610  24:0   Pitch bend              8, value 256
+15:13:36.491708  24:0   Pitch bend              8, value -2816
+15:13:36.523630  24:0   Pitch bend              8, value -5504
+15:13:36.555630  24:0   Pitch bend              8, value -8192
+15:13:37.033992  24:0   Pitch bend              7, value -8064
+15:13:37.065745  24:0   Pitch bend              7, value -6784
+15:13:37.097704  24:0   Pitch bend              7, value -5120
+15:13:37.129743  24:0   Pitch bend              7, value -3072
+15:13:37.161694  24:0   Pitch bend              7, value -1152
+15:13:37.193701  24:0   Pitch bend              7, value 640
+15:13:37.225680  24:0   Pitch bend              7, value 2432
+15:13:37.258489  24:0   Pitch bend              7, value 4096
+15:13:37.289216  24:0   Pitch bend              7, value 5536
+15:13:37.321604  24:0   Pitch bend              7, value 7129
+15:13:37.353554  24:0   Pitch bend              7, value 8191
+15:13:37.640849  24:0   Pitch bend              7, value 7262
+15:13:37.672837  24:0   Pitch bend              7, value 5006
+15:13:37.705065  24:0   Pitch bend              7, value 3200
+15:13:37.736936  24:0   Pitch bend              7, value 896
+15:13:37.768850  24:0   Pitch bend              7, value -2688
+15:13:37.800794  24:0   Pitch bend              7, value -6272
+15:13:37.832633  24:0   Pitch bend              7, value -8192
+15:13:38.427648  24:0   Pitch bend              3, value -7680
+15:13:38.459554  24:0   Pitch bend              3, value -6400
+15:13:38.491533  24:0   Pitch bend              3, value -5376
+15:13:38.523531  24:0   Pitch bend              3, value -4224
+15:13:38.555523  24:0   Pitch bend              3, value -3072
+15:13:38.587676  24:0   Pitch bend              3, value -2304
+15:13:38.619497  24:0   Pitch bend              3, value -1536
+15:13:38.651504  24:0   Pitch bend              3, value -512
+15:13:38.683514  24:0   Pitch bend              3, value 512
+15:13:38.716048  24:0   Pitch bend              3, value 1664
+15:13:38.747407  24:0   Pitch bend              3, value 2432
+15:13:38.779419  24:0   Pitch bend              3, value 3328
+15:13:38.811207  24:0   Pitch bend              3, value 4224
+15:13:38.843050  24:0   Pitch bend              3, value 5138
+15:13:38.875132  24:0   Pitch bend              3, value 5669
+15:13:38.907214  24:0   Pitch bend              3, value 6333
+15:13:38.939137  24:0   Pitch bend              3, value 6996
+15:13:38.970700  24:0   Pitch bend              3, value 7527
+15:13:39.002703  24:0   Pitch bend              3, value 7925
+15:13:39.034691  24:0   Pitch bend              3, value 8191
+15:13:39.130667  24:0   Pitch bend              3, value 8058
+15:13:39.162677  24:0   Pitch bend              3, value 7129
+15:13:39.194664  24:0   Pitch bend              3, value 6067
+15:13:39.226661  24:0   Pitch bend              3, value 4608
+15:13:39.258630  24:0   Pitch bend              3, value 2944
+15:13:39.290196  24:0   Pitch bend              3, value 1536
+15:13:39.322461  24:0   Pitch bend              3, value 0
+15:13:39.354468  24:0   Pitch bend              3, value -2176
+15:13:39.386006  24:0   Pitch bend              3, value -4224
+15:13:39.418021  24:0   Pitch bend              3, value -5888
+15:13:39.450475  24:0   Pitch bend              3, value -7552
+15:13:39.481819  24:0   Pitch bend              3, value -8192
+15:13:41.142542  24:0   Pitch bend              2, value -6912
+15:13:41.174602  24:0   Pitch bend              2, value -6144
+15:13:41.207001  24:0   Pitch bend              2, value -6016
+15:13:41.238600  24:0   Pitch bend              2, value -5760
+15:13:41.270553  24:0   Pitch bend              2, value -4608
+15:13:41.302433  24:0   Pitch bend              2, value -2432
+15:13:41.334354  24:0   Pitch bend              2, value -384
+15:13:41.366237  24:0   Pitch bend              2, value 256
+15:13:41.812286  24:0   Pitch bend              1, value -7680
+15:13:41.844568  24:0   Pitch bend              1, value -6528
+15:13:41.876561  24:0   Pitch bend              1, value -5376
+15:13:41.908539  24:0   Pitch bend              1, value -4224
+15:13:41.940068  24:0   Pitch bend              1, value -3840
+15:13:42.259067  24:0   Pitch bend              0, value -6912
+15:13:42.291017  24:0   Pitch bend              0, value -5760
+15:13:42.322941  24:0   Pitch bend              0, value -5504
+15:13:42.897954  24:0   Pitch bend              0, value -5632
+15:13:43.057699  24:0   Pitch bend              0, value -5760
+15:13:43.089645  24:0   Pitch bend              0, value -6144
+15:13:43.121460  24:0   Pitch bend              0, value -7040
+15:13:43.153390  24:0   Pitch bend              0, value -8192
+15:13:43.633848  24:0   Pitch bend              1, value -3968
+15:13:43.857492  24:0   Pitch bend              1, value -3840
+15:13:44.049284  24:0   Pitch bend              1, value -3968
+15:13:44.081067  24:0   Pitch bend              1, value -4736
+15:13:44.113274  24:0   Pitch bend              1, value -6016
+15:13:44.145084  24:0   Pitch bend              1, value -7680
+15:13:44.177022  24:0   Pitch bend              1, value -8192
+15:13:46.522420  24:0   Pitch bend              6, value -7424
+15:13:46.554356  24:0   Pitch bend              6, value -5632
+15:13:46.586170  24:0   Pitch bend              6, value -4224
+15:13:46.618193  24:0   Pitch bend              6, value -3072
+15:13:46.650243  24:0   Pitch bend              6, value -1920
+15:13:46.682435  24:0   Pitch bend              6, value -640
+15:13:46.714433  24:0   Pitch bend              6, value 768
+15:13:46.746344  24:0   Pitch bend              6, value 2176
+15:13:46.777913  24:0   Pitch bend              6, value 3200
+15:13:46.809653  24:0   Pitch bend              6, value 3712
+15:13:46.841942  24:0   Pitch bend              6, value 4096
+15:13:46.874050  24:0   Pitch bend              6, value 4224
+15:13:46.969710  24:0   Pitch bend              6, value 2944
+15:13:47.001600  24:0   Pitch bend              6, value 896
+15:13:47.033513  24:0   Pitch bend              6, value -1280
+15:13:47.065489  24:0   Pitch bend              6, value -3584
+15:13:47.097306  24:0   Pitch bend              6, value -5888
+15:13:47.129291  24:0   Pitch bend              6, value -7808
+15:13:47.161265  24:0   Pitch bend              6, value -8192
+15:13:47.545958  24:0   Pitch bend              7, value -7168
+15:13:47.577416  24:0   Pitch bend              7, value -5248
+15:13:47.609636  24:0   Pitch bend              7, value -3072
+15:13:47.641788  24:0   Pitch bend              7, value -896
+15:13:47.673659  24:0   Pitch bend              7, value 1280
+15:13:47.705638  24:0   Pitch bend              7, value 3328
+15:13:47.738580  24:0   Pitch bend              7, value 5138
+15:13:47.769123  24:0   Pitch bend              7, value 6996
+15:13:47.801172  24:0   Pitch bend              7, value 8191
+15:13:47.993246  24:0   Pitch bend              7, value 7394
+15:13:48.024829  24:0   Pitch bend              7, value 5271
+15:13:48.056767  24:0   Pitch bend              7, value 3072
+15:13:48.089268  24:0   Pitch bend              7, value 640
+15:13:48.120961  24:0   Pitch bend              7, value -1920
+15:13:48.152579  24:0   Pitch bend              7, value -4736
+15:13:48.184494  24:0   Pitch bend              7, value -8064
+15:13:48.216470  24:0   Pitch bend              7, value -8192
+15:13:48.537265  24:0   Pitch bend              8, value -7936
+15:13:48.569257  24:0   Pitch bend              8, value -6144
+15:13:48.600996  24:0   Pitch bend              8, value -4992
+15:13:48.633764  24:0   Pitch bend              8, value -3584
+15:13:48.664953  24:0   Pitch bend              8, value -1536
+15:13:48.696970  24:0   Pitch bend              8, value 1280
+15:13:48.728992  24:0   Pitch bend              8, value 3968
+15:13:48.760968  24:0   Pitch bend              8, value 5935
+15:13:48.793297  24:0   Pitch bend              8, value 7660
+15:13:48.824566  24:0   Pitch bend              8, value 8191
+15:13:49.016625  24:0   Pitch bend              8, value 7660
+15:13:49.048185  24:0   Pitch bend              8, value 4873
+15:13:49.080130  24:0   Pitch bend              8, value 2688
+15:13:49.112477  24:0   Pitch bend              8, value 0
+15:13:49.144411  24:0   Pitch bend              8, value -3456
+15:13:49.176422  24:0   Pitch bend              8, value -6400
+15:13:49.207926  24:0   Pitch bend              8, value -8192
+15:13:50.522243  24:0   Control change          0, controller 60, value 1
+15:13:50.771850  24:0   Control change          0, controller 60, value 65
+15:13:50.849684  24:0   Control change          0, controller 60, value 65
+15:13:50.904854  24:0   Control change          0, controller 60, value 65
+15:13:50.962666  24:0   Control change          0, controller 60, value 65
+15:13:51.085065  24:0   Control change          0, controller 60, value 1
+15:13:51.137103  24:0   Control change          0, controller 60, value 1
+15:13:51.180518  24:0   Control change          0, controller 60, value 1
+15:13:51.270862  24:0   Control change          0, controller 60, value 1
+15:13:51.364727  24:0   Control change          0, controller 60, value 65
+15:13:51.414739  24:0   Control change          0, controller 60, value 65
+15:13:51.443190  24:0   Control change          0, controller 60, value 65
+15:13:51.477691  24:0   Control change          0, controller 60, value 65
+15:13:51.621328  24:0   Control change          0, controller 60, value 1
+15:13:51.652476  24:0   Control change          0, controller 60, value 1
+15:13:51.682251  24:0   Control change          0, controller 60, value 1
+15:13:51.799707  24:0   Control change          0, controller 60, value 65
+15:13:51.851867  24:0   Control change          0, controller 60, value 65
+15:13:51.897512  24:0   Control change          0, controller 60, value 65
+15:13:52.028953  24:0   Control change          0, controller 60, value 1
+15:13:52.056008  24:0   Control change          0, controller 60, value 1
+15:13:52.079549  24:0   Control change          0, controller 60, value 1
+15:13:53.978339  24:0   Note on                 0, note 96, velocity 127
+15:13:54.074108  24:0   Note off                0, note 96
+15:13:54.601578  24:0   Note on                 0, note 97, velocity 127
+15:13:54.729445  24:0   Note off                0, note 97
+15:13:55.128631  24:0   Note on                 0, note 99, velocity 127
+15:13:55.208582  24:0   Note off                0, note 99
+15:13:55.543798  24:0   Note on                 0, note 98, velocity 127
+15:13:55.656241  24:0   Note off                0, note 98
+15:13:56.199213  24:0   Note on                 0, note 98, velocity 127
+15:13:56.247071  24:0   Note off                0, note 98
+15:14:08.246480  24:0   Note on                 0, note 94, velocity 127
+15:14:08.390418  24:0   Note off                0, note 94
+15:14:08.981330  24:0   Note on                 0, note 93, velocity 127
+15:14:09.109269  24:0   Note off                0, note 93
+15:14:09.476811  24:0   Note on                 0, note 95, velocity 127
+15:14:09.636431  24:0   Note off                0, note 95
+15:14:10.387133  24:0   Note on                 0, note 92, velocity 127
+15:14:10.515133  24:0   Note off                0, note 92
+15:14:10.738888  24:0   Note on                 0, note 91, velocity 127
+15:14:10.834551  24:0   Note off                0, note 91
+15:14:11.150073  24:0   Note on                 0, note 54, velocity 127
+15:14:11.294188  24:0   Note off                0, note 54
+15:14:11.566159  24:0   Note on                 0, note 55, velocity 127
+15:14:11.661402  24:0   Note off                0, note 55
+15:14:12.539982  24:0   Note on                 0, note 56, velocity 127
+15:14:12.667537  24:0   Note off                0, note 56
+15:14:13.067088  24:0   Note on                 0, note 57, velocity 127
+15:14:13.194979  24:0   Note off                0, note 57
+15:14:19.526251  24:0   Note on                 0, note 47, velocity 127
+15:14:19.654296  24:0   Note off                0, note 47
+15:14:20.420998  24:0   Note on                 0, note 46, velocity 127
+15:14:20.613594  24:0   Note off                0, note 46
+15:14:21.347330  24:0   Note on                 0, note 47, velocity 127
+15:14:21.506975  24:0   Note off                0, note 47
+15:14:22.194515  24:0   Note on                 0, note 47, velocity 127
+15:14:22.337958  24:0   Note off                0, note 47
+15:14:23.296442  24:0   Note on                 0, note 46, velocity 127
+15:14:23.440265  24:0   Note off                0, note 46
+15:14:23.887445  24:0   Note on                 0, note 46, velocity 127
+15:14:24.047118  24:0   Note off                0, note 46
+15:14:24.222990  24:0   Note on                 0, note 47, velocity 127
+15:14:24.382956  24:0   Note off                0, note 47
+15:14:24.670506  24:0   Note on                 0, note 47, velocity 127
+15:14:24.781919  24:0   Note off                0, note 47
+15:14:49.316709  24:0   Control change          0, controller 60, value 0
+15:15:06.156455  24:0   Note on                 0, note 23, velocity 127
+15:15:06.284450  24:0   Note off                0, note 23
+15:15:07.817860  24:0   Note on                 0, note 23, velocity 127
+15:15:07.929888  24:0   Note off                0, note 23
+15:15:08.217243  24:0   Note on                 0, note 22, velocity 127
+15:15:08.345217  24:0   Note off                0, note 22
+15:15:08.648528  24:0   Note on                 0, note 21, velocity 127
+15:15:08.776624  24:0   Note off                0, note 21
+15:15:09.111809  24:0   Note on                 0, note 20, velocity 127
+15:15:09.223838  24:0   Note off                0, note 20
+15:15:09.717198  24:0   Note on                 0, note 19, velocity 127
+15:15:09.780831  24:0   Note off                0, note 19
+15:15:10.276030  24:0   Note on                 0, note 18, velocity 127
+15:15:10.404032  24:0   Note off                0, note 18
+15:15:10.771428  24:0   Note on                 0, note 17, velocity 127
+15:15:10.899451  24:0   Note off                0, note 17
+15:15:16.714451  24:0   Note on                 0, note 16, velocity 127
+15:15:16.810024  24:0   Note off                0, note 16
+15:15:17.065809  24:0   Note on                 0, note 17, velocity 127
+15:15:17.161571  24:0   Note off                0, note 17
+15:15:17.448865  24:0   Note on                 0, note 18, velocity 127
+15:15:17.561133  24:0   Note off                0, note 18
+15:15:27.790867  24:0   Control change          0, controller 60, value 1
+15:15:27.859776  24:0   Control change          0, controller 60, value 1
+15:15:27.919487  24:0   Control change          0, controller 60, value 1
+15:15:27.965952  24:0   Control change          0, controller 60, value 1
+15:15:28.106559  24:0   Control change          0, controller 60, value 65
+15:15:28.145022  24:0   Control change          0, controller 60, value 65
+15:15:28.176142  24:0   Control change          0, controller 60, value 65
+15:15:28.214578  24:0   Control change          0, controller 60, value 65
+15:15:28.249371  24:0   Control change          0, controller 60, value 65
+15:15:28.443675  24:0   Control change          0, controller 60, value 1
+15:15:28.485681  24:0   Control change          0, controller 60, value 1
+15:15:28.524972  24:0   Control change          0, controller 60, value 1
+15:15:28.551657  24:0   Control change          0, controller 60, value 1
+15:15:28.572011  24:0   Control change          0, controller 60, value 1
+15:15:28.587575  24:0   Control change          0, controller 60, value 1
+15:15:28.606659  24:0   Control change          0, controller 60, value 1
+15:15:29.338262  24:0   Control change          0, controller 60, value 1
+15:15:30.144842  24:0   Control change          0, controller 60, value 65
+15:15:30.544647  24:0   Control change          0, controller 60, value 65
+15:15:31.059295  24:0   Control change          0, controller 60, value 65
+15:15:31.281839  24:0   Control change          0, controller 60, value 65
+15:15:31.638926  24:0   Control change          0, controller 60, value 1
+15:15:31.693992  24:0   Control change          0, controller 60, value 1
+15:15:31.721950  24:0   Control change          0, controller 60, value 1
+15:15:31.743618  24:0   Control change          0, controller 60, value 1
+15:15:31.770770  24:0   Control change          0, controller 60, value 1
+15:15:31.855169  24:0   Control change          0, controller 60, value 1
+15:15:31.886432  24:0   Control change          0, controller 60, value 1
+15:15:31.905323  24:0   Control change          0, controller 60, value 1
+15:15:31.924265  24:0   Control change          0, controller 60, value 1
+15:15:31.945327  24:0   Control change          0, controller 60, value 1
+15:15:31.970658  24:0   Control change          0, controller 60, value 1
+15:15:32.007690  24:0   Control change          0, controller 60, value 1
+15:15:32.118622  24:0   Control change          0, controller 60, value 65
+15:15:32.143565  24:0   Control change          0, controller 60, value 65
+15:15:32.161939  24:0   Control change          0, controller 60, value 65
+15:15:32.183246  24:0   Control change          0, controller 60, value 65
+15:15:32.208284  24:0   Control change          0, controller 60, value 65
+15:15:32.231957  24:0   Control change          0, controller 60, value 65
+15:15:32.251039  24:0   Control change          0, controller 60, value 65
+15:15:32.266483  24:0   Control change          0, controller 60, value 65
+15:15:32.279245  24:0   Control change          0, controller 60, value 65
+15:15:32.290743  24:0   Control change          0, controller 60, value 65
+15:15:32.303127  24:0   Control change          0, controller 60, value 65
+15:15:32.319232  24:0   Control change          0, controller 60, value 65
+15:15:32.510518  24:0   Control change          0, controller 60, value 1
+15:15:32.718076  24:0   Control change          0, controller 60, value 1
+15:15:32.738379  24:0   Control change          0, controller 60, value 1
+15:15:32.846542  24:0   Control change          0, controller 60, value 1
+15:15:32.870929  24:0   Control change          0, controller 60, value 1
+15:15:32.885360  24:0   Control change          0, controller 60, value 1

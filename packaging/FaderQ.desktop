@@ -1,0 +1,23 @@
+[Desktop Entry]
+Type=Application
+Name=FaderQ
+GenericName=Audio Mixer
+Comment=Mix application audio and shape output and microphone EQ
+Exec=faderq
+Icon=FaderQ
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;
+Keywords=EQ;PipeWire;MIDI;Microphone;Equalizer;
+Actions=Mixer;Mic;Effects;
+
+[Desktop Action Mixer]
+Name=Mixer
+Exec=faderq --mixer
+
+[Desktop Action Mic]
+Name=Microphone
+Exec=faderq --mic
+
+[Desktop Action Effects]
+Name=Effects
+Exec=faderq --effects

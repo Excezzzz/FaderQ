@@ -1,0 +1,335 @@
+// Settings controls share a fixed label edge and a right-aligned value edge.
+use crate::{App, Source, theme};
+use eframe::egui::*;
+
+fn row(ui: &mut Ui, height: f32, s: f32) -> Rect {
+    ui.allocate_exact_size(vec2(ui.available_width(), height * s), Sense::hover())
+        .0
+}
+fn caption(ui: &Ui, at: Pos2, text: &str, size: f32, color: Color32) {
+    ui.painter().text(
+        at,
+        Align2::LEFT_CENTER,
+        text,
+        FontId::proportional(size),
+        color,
+    );
+}
+pub fn section(ui: &mut Ui, s: f32, name: &str) {
+    let pal = theme::palette(ui.ctx());
+    ui.add_space(19. * s);
+    let r = row(ui, 32., s);
+    caption(
+        ui,
+        r.left_center(),
+        &name.to_uppercase(),
+        12. * s,
+        pal.muted,
+    );
+    ui.painter()
+        .hline(r.x_range(), r.bottom(), Stroke::new(1_f32, pal.line));
+    ui.add_space(7. * s);
+}
+pub fn toggle(ui: &mut Ui, s: f32, title: &str, detail: &str, value: &mut bool) -> bool {
+    let pal = theme::palette(ui.ctx());
+    let r = row(ui, if detail.is_empty() { 44. } else { 58. }, s);
+    let resp = ui
+        .interact(r, ui.id().with(title), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    if resp.clicked() {
+        *value = !*value;
+    }
+    resp.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, *value, title));
+    let hover = resp.hovered() || resp.has_focus();
+    let t = theme::motion(ui.ctx(), resp.id.with("enabled"), *value, 0.14);
+    caption(
+        ui,
+        r.left_center() - vec2(0., if detail.is_empty() { 0. } else { 10. * s }),
+        title,
+        15. * s,
+        if hover { pal.accent } else { pal.fg },
+    );
+    if !detail.is_empty() {
+        caption(
+            ui,
+            r.left_center() + vec2(0., 10. * s),
+            detail,
+            13. * s,
+            pal.muted,
+        );
+    }
+    let c = r.right_center() - vec2(18. * s, 0.);
+    ui.painter().rect_filled(
+        Rect::from_center_size(c, vec2(33., 17.) * s),
+        9. * s,
+        theme::blend(pal.track, pal.accent, t),
+    );
+    ui.painter().circle_filled(
+        c + vec2(lerp(-8.0..=8.0, t), 0.) * s,
+        6.3 * s,
+        theme::blend(pal.fg, pal.bg, t),
+    );
+    resp.clicked()
+}
+fn choice(ui: &mut Ui, s: f32, title: &str, labels: [&str; 2], value: &mut bool) {
+    let pal = theme::palette(ui.ctx());
+    let r = row(ui, 48., s);
+    caption(ui, r.left_center(), title, 15. * s, pal.fg);
+    let start = r.right_center() - vec2(222. * s, 0.);
+    let at = |i: f32| start + vec2((56. + 110. * i) * s, 0.);
+    let id = ui.id().with(title);
+    let t = theme::motion(ui.ctx(), id.with("position"), *value, 0.15);
+    let p = ui.painter();
+    p.rect_filled(
+        Rect::from_center_size(at(0.5), vec2(222., 34.) * s),
+        6. * s,
+        pal.surface,
+    );
+    p.rect_filled(
+        Rect::from_center_size(at(t), vec2(108., 30.) * s),
+        5. * s,
+        theme::blend(pal.surface, pal.fg, 0.095),
+    );
+    for (i, name) in labels.into_iter().enumerate() {
+        let c = at(i as f32);
+        let hit = ui
+            .interact(
+                Rect::from_center_size(c, vec2(110., 36.) * s),
+                id.with(i),
+                Sense::click(),
+            )
+            .on_hover_cursor(CursorIcon::PointingHand);
+        if hit.clicked() {
+            *value = i == 1;
+        }
+        let active = *value == (i == 1);
+        hit.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, active, name));
+        p.text(
+            c,
+            Align2::CENTER_CENTER,
+            name,
+            FontId::proportional(14. * s),
+            if active {
+                pal.accent
+            } else if hit.hovered() {
+                pal.fg
+            } else {
+                pal.muted
+            },
+        );
+    }
+}
+fn motion_speed(ui: &mut Ui, s: f32, speed: &mut u16) {
+    let pal = theme::palette(ui.ctx());
+    let r = row(ui, 46., s);
+    let id = ui.id().with("motion-speed");
+    let track = Rect::from_center_size(r.right_center() - vec2(144. * s, 0.), vec2(156., 34.) * s);
+    let reset = ui
+        .interact(
+            Rect::from_center_size(r.right_center() - vec2(26. * s, 0.), vec2(52., 32.) * s),
+            id.with("reset"),
+            Sense::click(),
+        )
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let resp = ui
+        .interact(track.expand2(vec2(7. * s, 0.)), id, Sense::click_and_drag())
+        .on_hover_cursor(CursorIcon::ResizeHorizontal);
+    let previous = *speed;
+    if reset.clicked() || resp.double_clicked() {
+        *speed = 125;
+    } else if (resp.clicked() || resp.dragged())
+        && let Some(pos) = resp.interact_pointer_pos()
+    {
+        *speed = remap_clamp(pos.x, track.x_range(), 2.0..=8.0).round() as u16 * 25;
+    } else if resp.has_focus() {
+        let dir = ui.input_mut(|i| {
+            i.consume_key(Modifiers::NONE, Key::ArrowRight) as i32
+                - i.consume_key(Modifiers::NONE, Key::ArrowLeft) as i32
+        });
+        *speed = (*speed as i32 + 25 * dir).clamp(50, 200) as u16;
+    }
+    if previous != *speed {
+        ui.ctx().request_repaint();
+    }
+    resp.widget_info(|| WidgetInfo::slider(ui.is_enabled(), *speed as f64, "Animation speed (%)"));
+    reset.widget_info(|| {
+        WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), "Reset animation speed")
+    });
+    let p = ui.painter().clone();
+    caption(ui, r.left_center(), "Animation speed", 15. * s, pal.fg);
+    let value = theme::glide(ui.ctx(), id, (*speed).clamp(50, 200) as f32, resp.dragged());
+    let x = remap(value, 50.0..=200.0, track.x_range());
+    let y = track.center().y;
+    p.hline(track.x_range(), y, Stroke::new(1.6 * s, pal.track));
+    p.hline(track.left()..=x, y, Stroke::new(1.6 * s, pal.accent));
+    for n in 0..=6 {
+        let at = pos2(lerp(track.x_range(), n as f32 / 6.), y);
+        p.circle_filled(at, 2. * s, if at.x <= x { pal.accent } else { pal.track });
+    }
+    p.circle_filled(
+        pos2(x, y),
+        5. * s,
+        if resp.has_focus() || resp.hovered() {
+            pal.accent
+        } else {
+            pal.fg
+        },
+    );
+    p.text(
+        r.right_center(),
+        Align2::RIGHT_CENTER,
+        format!("{}%", *speed),
+        FontId::monospace(14. * s),
+        if reset.hovered() || reset.has_focus() {
+            pal.accent
+        } else {
+            pal.fg
+        },
+    );
+
+    // One complete pass after a change. The preview also works from the keyboard.
+    let demo = row(ui, 36., s);
+    let preview = ui
+        .interact(demo, id.with("preview"), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    preview.widget_info(|| {
+        WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), "Preview animation")
+    });
+    let key = preview.id.with("side");
+    let mut right = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+    if preview.clicked() || resp.drag_stopped() || (previous != *speed && !resp.dragged()) {
+        right = !right;
+        ui.data_mut(|d| d.insert_temp(key, right));
+    }
+    let t = theme::motion(ui.ctx(), preview.id, right, 0.36);
+    caption(
+        ui,
+        demo.left_center(),
+        "Preview motion",
+        13. * s,
+        if preview.hovered() || preview.has_focus() {
+            pal.accent
+        } else {
+            pal.muted
+        },
+    );
+    let rail = Rect::from_center_size(
+        demo.right_center() - vec2(111. * s, 0.),
+        vec2(222., 22.) * s,
+    );
+    p.rect_filled(rail, 5. * s, pal.surface);
+    p.rect_filled(
+        Rect::from_center_size(
+            pos2(lerp(rail.x_range().shrink(21. * s), t), rail.center().y),
+            vec2(36., 4.) * s,
+        ),
+        2. * s,
+        pal.accent,
+    );
+}
+
+pub fn general(ui: &mut Ui, app: &mut App, s: f32) {
+    let pal = theme::palette(ui.ctx());
+    ui.spacing_mut().item_spacing.x = 76. * s;
+    ui.columns(2, |cols| {
+        let ui = &mut cols[0];
+        section(ui, s, "Appearance");
+        let prefs = &mut app.session.prefs;
+        choice(ui, s, "Theme", ["Dark", "Light"], &mut prefs.light);
+        choice(ui, s, "Layout", ["Standard", "Compact"], &mut prefs.compact);
+        crate::color_picker::show(ui, &mut prefs.accent, s);
+        section(ui, s, "Level meters");
+        choice(
+            ui,
+            s,
+            "Display",
+            ["Segmented", "Continuous"],
+            &mut prefs.continuous_meters,
+        );
+        toggle(
+            ui,
+            s,
+            "Peak hold",
+            "Hold the highest peak for 700 ms.",
+            &mut prefs.peak_hold,
+        );
+        let preview = row(ui, 37., s);
+        caption(ui, preview.left_center(), "Preview", 13. * s, pal.muted);
+        for (dy, level) in [(-6., -13.), (6., -21.)] {
+            let rail = Rect::from_center_size(
+                preview.right_center() + vec2(-111., dy) * s,
+                vec2(222., 7.) * s,
+            );
+            crate::panel::meter_rail(ui.painter(), rail, s, level, level + 9., prefs);
+        }
+        let ui = &mut cols[1];
+        section(ui, s, "Startup");
+        let live = !matches!(app.source, Source::Replay(_));
+        ui.add_enabled_ui(live, |ui| {
+            toggle(
+                ui,
+                s,
+                "Run in background",
+                "Keep audio processing active when the window closes.",
+                &mut app.session.prefs.background,
+            );
+            let mut start = app.session.autostart;
+            if toggle(
+                ui,
+                s,
+                "Launch at login",
+                "Start in the tray when you sign in.",
+                &mut start,
+            ) && let Err(e) = app.session.autostart(start)
+            {
+                app.error = e.to_string();
+            }
+        });
+        section(ui, s, "Control");
+        ui.add_enabled_ui(live && !app.session.no_midi, |ui| {
+            if toggle(
+                ui,
+                s,
+                "MIDI control",
+                if app.session.no_midi {
+                    "Disabled by --no-midi for this session."
+                } else {
+                    "Connect automatically when a controller is available."
+                },
+                &mut app.session.prefs.midi,
+            ) {
+                app.next = std::time::Instant::now();
+            }
+        });
+        toggle(
+            ui,
+            s,
+            "Fine adjustment",
+            "Drag at 10% speed. Hold Shift to invert.",
+            &mut app.session.prefs.fine,
+        );
+        section(ui, s, "Motion");
+        toggle(
+            ui,
+            s,
+            "Reduce motion",
+            "Skip transitions and keep meters live.",
+            &mut app.session.prefs.reduced_motion,
+        );
+        ui.add_enabled_ui(!app.session.prefs.reduced_motion, |ui| {
+            motion_speed(ui, s, &mut app.session.prefs.motion_speed);
+        });
+        let r = row(ui, 68., s);
+        caption(
+            ui,
+            r.left_center(),
+            if live {
+                concat!("FaderQ   /   ", env!("CARGO_PKG_VERSION"))
+            } else {
+                "Demo mode   /   Startup and MIDI unavailable"
+            },
+            12.5 * s,
+            pal.muted,
+        );
+    });
+}

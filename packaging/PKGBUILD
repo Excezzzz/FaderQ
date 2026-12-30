@@ -1,0 +1,13 @@
+pkgname=faderq
+pkgver=0.1.0.alpha.15
+pkgrel=1
+pkgdesc='FaderQ by Maltronic — application mixer and parametric EQ for PipeWire'
+arch=('x86_64')
+license=('AGPL-3.0-only')
+url='https://github.com/Excezzzz/FaderQ'
+depends=('rnnoise>=1:0.2' 'playerctl' 'alsa-lib' 'libpipewire' 'pipewire-audio' 'pipewire-pulse' 'libpulse' 'wireplumber' 'libxkbcommon' 'libglvnd' 'wayland' 'libx11' 'libxcb')
+optdepends=('noto-fonts: Noto Sans interface typeface')
+options=('!strip' '!debug')
+package() {
+    cp -a "$startdir/root/usr" "$pkgdir/"
+}
