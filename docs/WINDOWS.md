@@ -4,7 +4,7 @@ Native Windows x86-64 mixer by Maltronic. FaderQ uses Windows Core Audio for app
 
 ## Install
 
-Open the unsigned **windows-x86_64-setup.exe** for your account. Launch FaderQ from Start. Choose **Quit** from the tray before an upgrade. To uninstall, use Windows Settings → Apps → Installed apps → FaderQ → Uninstall. Confirm deletion of settings only if you want to erase the local database and MIDI mappings.
+Open the unsigned **windows-x86_64-setup.exe** for your account. Launch FaderQ from Start. Choose **Quit** from the tray before a manual upgrade. When updating from Settings, the app exits automatically and Setup reopens it after a successful installation. To uninstall, use Windows Settings → Apps → Installed apps → FaderQ → Uninstall. Confirm deletion of settings only if you want to erase the local database and MIDI mappings.
 
 The mixer starts with eight strips. Add strips for more apps, up to 64. Scroll across them while Master stays fixed. Under Settings, enable MIDI and select an input. Choose the action and target, click Learn, then move one control or press a button. Move absolute controls through the current level to take over.
 

@@ -439,7 +439,7 @@ impl App {
         self.session.notices.info(format!("{event} · {name}"));
         self.refresh_profiles()
     }
-    fn persist(&mut self) -> Result<(), String> {
+    pub(crate) fn persist(&mut self) -> Result<(), String> {
         let Some(db) = &self.session.db else {
             return Ok(());
         };

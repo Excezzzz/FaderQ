@@ -116,7 +116,7 @@ The bell opens recent notifications. Errors, confirmations and updates appear ov
 
 On startup, FaderQ requests the latest stable release metadata from GitHub using system curl. This sends a standard HTTPS request with the installed version, without profiles, MIDI data or audio. The offline demo skips this check. You can also check manually in Settings. A newer stable version adds an indicator on the bell. Confirm **Download and install** to fetch a package. FaderQ verifies the file size and SHA-256 against GitHub release metadata before opening it.
 
-- The Linux user installation replaces its executable atomically. Quit and reopen FaderQ to switch versions.
-- Distribution packages open in a supported graphical installer. Confirm the change there and restart FaderQ. On systems without a supported installer, download the package from [Releases](https://github.com/Excezzzz/FaderQ/releases/latest).
-- Windows per-user installations launch Setup. Quit FaderQ when prompted to allow Setup to replace the application.
+- The Linux user installation replaces its executable atomically. After a successful update, FaderQ saves the profile and restarts automatically. A mixer running in the tray stays in the tray. Audio processing may pause briefly.
+- Distribution packages open in a supported graphical installer. Confirm the change there. FaderQ restarts when it detects the requested version within ten minutes. On systems without a supported installer, download the package from [Releases](https://github.com/Excezzzz/FaderQ/releases/latest).
+- On Windows, in-app updates close FaderQ and relaunch it after Setup succeeds. Older versions can still require a manual restart.
 - Portable copies require a manual upgrade.

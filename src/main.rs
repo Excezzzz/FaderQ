@@ -77,6 +77,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Some(_instance) = tray::single_instance()? else {
         return Ok(());
     };
+    updater::cleanup_setup();
     i18n::init(false);
     ui::run()?;
     Ok(())
@@ -611,7 +612,9 @@ impl App {
         }
         panel::show(ctx, self);
         self.sync_audio(ctx);
-        self.session.quit |= self.session.notices.show(ctx);
+        if self.session.notices.show(ctx) {
+            self.finish_update();
+        }
         match self.session.notices.accepted.take() {
             Some(notices::Action::Delete(name)) => {
                 if let Err(e) = self.edit_profile("Delete", &name) {
@@ -623,6 +626,20 @@ impl App {
                 self.session.quit = true;
             }
             _ => {}
+        }
+    }
+    fn finish_update(&mut self) {
+        if let Err(e) = self.persist() {
+            self.session.notices.restart = None;
+            self.session.notices.error(format!(
+                "{} · {e}",
+                i18n::t(
+                    "Update installed. Save failed, restart postponed",
+                    "Обновление установлено. Не удалось сохранить профиль, перезапуск отложен"
+                )
+            ));
+        } else {
+            self.session.quit = true;
         }
     }
     fn sync_audio(&mut self, ctx: &egui::Context) {
@@ -708,10 +725,14 @@ impl App {
 #[cfg(target_os = "linux")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut mode = Mode::Eq;
-    let no_midi = std::env::args().nth(1).as_deref() == Some("--no-midi");
+    let no_midi = std::env::args_os().skip(1).any(|arg| arg == "--no-midi");
     let arg = std::env::args().nth(1);
     let background = arg.as_deref() == Some("--background");
     match arg.as_deref() {
+        Some("--version") => {
+            println!("FaderQ {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
         Some("--jack-worker") => return jack::run(),
         Some("--purge-user-data") => return Ok(runtime::clear_profiles()?),
         Some("--quit") => {
@@ -825,13 +846,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut events =
         winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event().build()?;
     let _tray = matches!(engine.borrow().app.source, Source::Device(_)).then(tray::start);
-    loop {
+    let background_on_restart = loop {
         if engine.borrow().background {
             engine.borrow_mut().app.focused(false);
             events.run_app_on_demand(&mut runtime::Host::new(engine.clone(), None))?;
         }
         if engine.borrow().app.session.quit {
-            break;
+            break engine.borrow().background;
         }
         let window = runtime::Window(engine.clone());
         let options = eframe::NativeOptions {
@@ -875,9 +896,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         events.run_app_on_demand(&mut runtime::Host::new(engine.clone(), Some(gui)))?;
         engine.borrow_mut().closed();
-    }
+    };
     let purge = engine.borrow().app.transport.purge_on_exit;
+    let restart = engine.borrow_mut().app.session.notices.restart.take();
+    drop(_tray);
     drop(engine);
+    drop(events);
+    if let Some(updater::Installation::Restart(path)) = restart
+        && !purge
+    {
+        return Err(updater::restart(&path, background_on_restart, no_midi).into());
+    }
     if purge {
         runtime::clear_profiles()?;
     }

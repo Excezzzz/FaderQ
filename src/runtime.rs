@@ -264,6 +264,10 @@ impl Engine {
     }
     fn update(&mut self, ctx: &egui::Context) -> Duration {
         if self.background || self.app.session.unfocused {
+            self.app.session.notices.poll(ctx);
+            if self.app.session.notices.restart.is_some() {
+                self.app.finish_update();
+            }
             self.app.tick(ctx);
             self.app.sync_audio(ctx);
             Duration::from_millis(20)
@@ -283,7 +287,9 @@ impl Engine {
         self.app.session.meters = Default::default();
         self.app.session.analyzer = Default::default();
         self.app.session.quit |= self.control.is_none() || !self.app.session.prefs.background;
-        self.background = !self.app.session.quit;
+        if self.app.session.notices.restart.is_none() {
+            self.background = !self.app.session.quit;
+        }
     }
 }
 impl Drop for Engine {

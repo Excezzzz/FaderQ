@@ -153,8 +153,6 @@ pub enum Action {
     #[cfg(target_os = "linux")]
     Purge,
     Install,
-    #[cfg(any(windows, test))]
-    Quit,
 }
 #[derive(Default)]
 pub struct Center {
@@ -165,6 +163,7 @@ pub struct Center {
     active: VecDeque<Instant>,
     just_opened: bool,
     work: Option<Work>,
+    pub restart: Option<updater::Installation>,
     release: Option<updater::Release>,
     prompt: Option<(String, Action)>,
     #[cfg(target_os = "linux")]
@@ -268,14 +267,17 @@ impl Center {
             self.confirm(
                 format!(
                     "{} {}?",
-                    t("Download and install FaderQ", "Скачать и установить FaderQ"),
+                    t(
+                        "Install and restart FaderQ",
+                        "Установить и перезапустить FaderQ"
+                    ),
                     r.version
                 ),
                 Action::Install,
             );
         }
     }
-    fn poll(&mut self, ctx: &Context) {
+    pub fn poll(&mut self, ctx: &Context) {
         for (msg, err) in POSTED.lock().unwrap().drain(..) {
             if err { self.error(msg) } else { self.info(msg) }
         }
@@ -326,27 +328,7 @@ impl Center {
             Work::Install(j) => match j.join().map_err(failed).and_then(|v| v) {
                 Ok(result) => {
                     self.release = None;
-                    match result {
-                        #[cfg(windows)]
-                        updater::Installation::Setup => self.confirm(
-                            t(
-                                "Setup started. Quit FaderQ to continue?",
-                                "Установщик запущен. Закрыть FaderQ для продолжения?",
-                            )
-                            .into(),
-                            Action::Quit,
-                        ),
-                        #[cfg(target_os = "linux")]
-                        updater::Installation::Local => self.info(t(
-                            "Update installed. Restart FaderQ to use it.",
-                            "Обновление установлено. Перезапустите FaderQ.",
-                        )),
-                        #[cfg(target_os = "linux")]
-                        updater::Installation::PackageManager => self.info(t(
-                            "Confirm installation in the package manager, then restart FaderQ.",
-                            "Подтвердите установку в менеджере пакетов и перезапустите FaderQ.",
-                        )),
-                    }
+                    self.restart = Some(result);
                 }
                 Err(e) => self.error(format!("{} · {e}", t("Update failed", "Ошибка обновления"))),
             },
@@ -492,6 +474,9 @@ impl Center {
     }
     pub fn show(&mut self, ctx: &Context) -> bool {
         self.poll(ctx);
+        if self.restart.is_some() {
+            return true;
+        }
         let light = !ctx.style().visuals.dark_mode;
         if !self.open && self.prompt.is_none() {
             self.toasts(ctx, light);
@@ -519,8 +504,6 @@ impl Center {
                         ui.horizontal_wrapped(|ui| {
                             let label = match act {
                                 Action::Install => t("Install", "Установить"),
-                                #[cfg(any(windows, test))]
-                                Action::Quit => t("Quit", "Выйти"),
                                 #[cfg(target_os = "linux")]
                                 Action::Delete(_) => t("Delete", "Удалить"),
                                 #[cfg(target_os = "linux")]
@@ -621,8 +604,6 @@ impl Center {
                         ));
                     }
                 }
-                #[cfg(any(windows, test))]
-                Action::Quit => return true,
                 #[cfg(target_os = "linux")]
                 other => self.accepted = Some(other),
             }
@@ -634,6 +615,28 @@ impl Center {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_a_completed_install_requests_a_restart() {
+        let mut c = Center::default();
+        let ctx = Context::default();
+        for success in [false, true] {
+            let job = std::thread::spawn(move || {
+                if success {
+                    Ok(updater::Installation::Restart("/usr/bin/faderq".into()))
+                } else {
+                    Err("test download failed".to_owned())
+                }
+            });
+            while !job.is_finished() {
+                std::thread::yield_now();
+            }
+            c.work = Some(Work::Install(job));
+            c.poll(&ctx);
+            assert!(c.work.is_none());
+            assert_eq!(c.restart.is_some(), success);
+        }
+    }
     #[test]
     fn history_is_bounded_and_status_changes_do_not_hide_errors() {
         let mut c = Center::default();
@@ -651,7 +654,7 @@ mod tests {
         assert!(c.unread);
         c.toggle();
         assert!(c.open && !c.unread && c.active.is_empty());
-        c.confirm("continue?".into(), Action::Quit);
+        c.confirm("continue?".into(), Action::Install);
         c.error("new");
         assert!(c.prompt.is_some() && !c.open && c.active.is_empty());
         c.toggle();
@@ -685,7 +688,7 @@ mod tests {
     #[test]
     fn escape_cancels_confirmation() {
         let mut c = Center::default();
-        c.confirm("continue?".into(), Action::Quit);
+        c.confirm("continue?".into(), Action::Install);
         let ctx = Context::default();
         let event = Event::Key {
             key: Key::Escape,

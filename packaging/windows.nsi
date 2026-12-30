@@ -3,6 +3,7 @@ RequestExecutionLevel user
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
 
 !define APPDIR "$LOCALAPPDATA\Programs\FaderQ"
 !define LINK "$SMPROGRAMS\FaderQ.lnk"
@@ -28,6 +29,8 @@ ShowUninstDetails show
 Var Stage
 Var Previous
 Var Lock
+Var UpdatePID
+Var UpdateArgs
 
 !macro Initialize
     SetShellVarContext current
@@ -43,6 +46,42 @@ Function .onInit
         Abort
     ${EndIf}
     !insertmacro Initialize
+    ; Only an explicitly confirmed in-app update may relaunch FaderQ.
+    ${GetParameters} $R0
+    ClearErrors
+    ${GetOptions} $R0 "/FADERQUPDATE=" $UpdatePID
+    ${IfNot} ${Errors}
+    ${AndIf} $UpdatePID != ""
+        ${If} $Previous != $INSTDIR
+            Abort
+        ${EndIf}
+        ClearErrors
+        ${GetOptions} $R0 "/NOMIDI" $R1
+        ${IfNot} ${Errors}
+            StrCpy $UpdateArgs "--no-midi"
+        ${EndIf}
+        ClearErrors
+        ; Parent may already have exited. LockApp still checks exclusivity.
+        System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i $UpdatePID) p .r0'
+        ${If} $0 != 0
+            System::Call 'kernel32::WaitForSingleObject(p r0, i 30000) i .r1'
+            System::Call 'kernel32::CloseHandle(p r0)'
+            ${If} $1 != 0
+                Abort
+            ${EndIf}
+        ${EndIf}
+    ${Else}
+        StrCpy $UpdatePID ""
+    ${EndIf}
+    ClearErrors
+FunctionEnd
+
+Function .onInstSuccess
+    ${If} $UpdatePID != ""
+        System::Call 'kernel32::CloseHandle(p $Lock)'
+        SetOutPath "$INSTDIR"
+        Exec '"$INSTDIR\FaderQ.exe" $UpdateArgs'
+    ${EndIf}
 FunctionEnd
 
 Function un.onInit

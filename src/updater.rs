@@ -225,9 +225,7 @@ pub enum Installation {
     #[cfg(windows)]
     Setup,
     #[cfg(target_os = "linux")]
-    Local,
-    #[cfg(target_os = "linux")]
-    PackageManager,
+    Restart(PathBuf),
 }
 
 pub fn install(release: &Release) -> Result<Installation, String> {
@@ -262,32 +260,146 @@ pub fn install(release: &Release) -> Result<Installation, String> {
         let binary = stage.path().join("faderq");
         extract(&path, &binary, &release.version).map_err(error)?;
         let target = root.join("faderq");
+        // A missing dynamic loader or runtime library must leave the working
+        // installation intact. --help exits before opening audio or a window.
+        let status = Command::new(&binary)
+            .arg("--help")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(error)?;
+        if !status.success() {
+            return Err(crate::i18n::t(
+                "The new version cannot run on this system.",
+                "Новая версия не запускается в этой системе.",
+            )
+            .into());
+        }
         ensure_running_file(&target)?;
-        fs::rename(binary, target).map_err(error)?;
-        return Ok(Installation::Local);
+        fs::rename(binary, &target).map_err(error)?;
+        return Ok(Installation::Restart(target));
     }
 
     #[cfg(target_os = "linux")]
-    let mut command = {
+    {
         let mut manager = launcher.ok_or(UNSUPPORTED)?;
-        manager.arg(&path);
-        manager
+        let mut child = manager.arg(&path).spawn().map_err(error)?;
+        // A GUI frontend can hand the path to another process and exit before
+        // the transaction starts. Verify the installed executable itself.
+        let target = PathBuf::from("/usr/bin/faderq");
+        let mut finished = false;
+        for _ in 0..600 {
+            if !finished && let Some(status) = child.try_wait().map_err(error)? {
+                if !status.success() {
+                    break;
+                }
+                finished = true;
+            }
+            if replaced_with(&target, &release.version) {
+                if !finished {
+                    std::thread::spawn(move || child.wait());
+                }
+                return Ok(Installation::Restart(target));
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        if !finished {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(crate::i18n::t(
+            "Package installation was not confirmed. FaderQ will keep running.",
+            "Установка пакета не подтверждена. FaderQ продолжит работу.",
+        )
+        .into())
+    }
+    #[cfg(windows)]
+    {
+        // Only an explicit in-app update gets the restart arguments. Ordinary
+        // Setup and silent deployment keep their normal behavior.
+        let mut setup = Command::new(&path);
+        setup
+            .arg("/S")
+            .arg(format!("/FADERQUPDATE={}", std::process::id()));
+        if std::env::args_os().any(|a| a == "--no-midi") {
+            setup.arg("/NOMIDI");
+        }
+        // The installer and the new instance inherit this private directory.
+        setup.env("FADERQ_UPDATE_STAGE", stage.path());
+        let mut child = setup.spawn().map_err(error)?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+            drop(stage);
+        });
+        Ok(Installation::Setup)
+    }
+}
+
+#[cfg(windows)]
+pub fn cleanup_setup() {
+    // The old instance exits before Setup can replace it. The new instance
+    // removes just this release's installer after Windows unlocks the file.
+    let Some(dir) = absolute_env("FADERQ_UPDATE_STAGE") else {
+        return;
     };
-    #[cfg(windows)]
-    let mut command = Command::new(&path);
-    let mut child = command.current_dir(stage.path()).spawn().map_err(error)?;
-    // GUI launchers may hand off the path to another process and exit immediately.
-    #[cfg(target_os = "linux")]
-    let _ = stage.keep();
+    let Some(local) = absolute_env("LOCALAPPDATA") else {
+        return;
+    };
+    if dir.parent() != Some(local.join("Temp").as_path())
+        || !dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|s| s.starts_with(".faderq-update-"))
+        || !dir
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_dir() && !m.is_symlink())
+    {
+        return;
+    }
+    let installer = dir.join(concat!(
+        "FaderQ-",
+        env!("CARGO_PKG_VERSION"),
+        "-windows-x86_64-setup.exe"
+    ));
     std::thread::spawn(move || {
-        let _ = child.wait();
-        #[cfg(windows)]
-        drop(stage);
+        for _ in 0..50 {
+            if std::fs::remove_file(&installer).is_ok() {
+                let _ = std::fs::remove_dir(&dir);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
     });
-    #[cfg(windows)]
-    return Ok(Installation::Setup);
-    #[cfg(not(windows))]
-    Ok(Installation::PackageManager)
+}
+
+#[cfg(target_os = "linux")]
+fn replaced_with(path: &Path, version: &str) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let (Ok(running), Ok(installed)) = (fs::metadata("/proc/self/exe"), fs::metadata(path)) else {
+        return false;
+    };
+    if running.dev() == installed.dev() && running.ino() == installed.ino() {
+        return false;
+    }
+    Command::new(path)
+        .arg("--version")
+        .output()
+        .is_ok_and(|out| {
+            out.status.success() && out.stdout == format!("FaderQ {version}\n").as_bytes()
+        })
+}
+
+#[cfg(target_os = "linux")]
+pub fn restart(path: &Path, background: bool, no_midi: bool) -> io::Error {
+    use std::os::unix::process::CommandExt;
+    // Replace this process so the autostart service retains its MainPID.
+    let mut cmd = Command::new(path);
+    if background {
+        cmd.arg("--background");
+    }
+    if no_midi {
+        cmd.arg("--no-midi");
+    }
+    cmd.exec()
 }
 
 #[cfg(windows)]
@@ -442,6 +554,23 @@ mod tests {
     #[cfg(target_os = "linux")]
     const FORMAT: Format = Format::Local;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn wait_for_the_requested_package_version() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("faderq");
+        assert!(!replaced_with(&path, "1.2.3"));
+        assert!(!replaced_with(Path::new("/proc/self/exe"), "1.2.3"));
+        fs::write(
+            &path,
+            "#!/bin/sh\ntest \"$1\" = --version && echo FaderQ 1.2.3\n",
+        )
+        .unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(!replaced_with(&path, "1.2.4"));
+        assert!(replaced_with(&path, "1.2.3"));
+    }
     fn release() -> Release {
         #[cfg(windows)]
         let name = format!("FaderQ-{V}-windows-x86_64-setup.exe");

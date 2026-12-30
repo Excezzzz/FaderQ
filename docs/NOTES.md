@@ -1,4 +1,4 @@
-# FaderQ 1.0.2
+# FaderQ 1.0.3
 
 A native desktop mixer for controlling individual apps, with optional MIDI hardware. Linux also includes parametric EQ, per-route effects, microphone processing and live metering.
 
@@ -12,14 +12,16 @@ A native desktop mixer for controlling individual apps, with optional MIDI hardw
 
 ## What changed
 
-- Switch between English and Russian in Settings. The choice is saved independently of audio profiles.
-- View recent events from the bell. Neutral, warning and error cards fade out after five seconds. Destructive actions require confirmation.
-- Check for stable GitHub releases at startup or manually in Settings. Downloads start after confirmation and are checked against GitHub asset size and SHA-256 metadata.
-- On Linux, direct stereo PipeWire JACK streams now use 20 ms ramps for gain, pan and mute. This was measured on a synthetic test signal at 48 kHz. Standalone JACK and complex patchbay graphs remain outside the bridge.
+- After you confirm an update, FaderQ can now restart automatically. Audio processing may pause briefly during the restart.
+- Linux saves the active profile and returns to the window or tray. A local installation checks that the new executable runs before replacing the old one. For distribution packages, FaderQ waits up to ten minutes for the requested version to appear.
+- Windows Setup can wait for FaderQ to exit and reopen it after a successful in-app upgrade. Manual installations keep their existing behavior.
+- Linux now honors `--no-midi` together with `--background`.
 
-## Upgrading from 1.0.1
+## Upgrading to 1.0.3
 
-The original public 1.0.1 binaries predate the updater. Install 1.0.2 using the matching package above. Development builds with the updater can check in Settings. The Linux user installation replaces the executable and requires a restart. Distribution packages require a supported graphical installer. Windows Setup asks you to quit FaderQ. Portable builds require manual installation.
+The updater in the running version handles the restart. If you have the public 1.0.2 build, check for updates in Settings and follow the manual restart prompt this time. Automatic restart applies to future updates from 1.0.3 and to development builds that already include it. For 1.0.1 and portable copies, install the matching download manually.
+
+The automatic restart was tested on Linux with the window open and in the tray. Windows automatic restart has not been tested on a Windows desktop.
 
 ## Verification and limits
 
@@ -27,7 +29,7 @@ The original public 1.0.1 binaries predate the updater. Install 1.0.2 using the 
 
 **Package tests** · Installation and removal in Arch, Ubuntu 24.04, Fedora 45 and openSUSE Tumbleweed environments. RPM checks cover package dependencies and program files. Windows builds and setup, upgrade and removal are checked on GitHub Actions. Windows Setup and the RPM are unsigned.
 
-**Experimental MIDI** · Zoom R16/R24, Korg nanoKONTROL2, AKAI MIDImix, Behringer X-Touch, X-Touch Mini and BCF2000, Novation Launch Control XL Mk1/Mk2, PreSonus FaderPort v2 and Mackie Control Universal. These layouts use synthetic fixtures. See [controller modes and limitations](https://github.com/Excezzzz/FaderQ/blob/v1.0.2/docs/DEVICES.md). No motor or LED feedback.
+**Experimental MIDI** · Zoom R16/R24, Korg nanoKONTROL2, AKAI MIDImix, Behringer X-Touch, X-Touch Mini and BCF2000, Novation Launch Control XL Mk1/Mk2, PreSonus FaderPort v2 and Mackie Control Universal. These layouts use synthetic fixtures. See [controller modes and limitations](https://github.com/Excezzzz/FaderQ/blob/v1.0.3/docs/DEVICES.md). No motor or LED feedback.
 
 **Windows** · Core Audio sessions, Master, microphone endpoint, MIDI Learn and tray. No virtual devices, microphone cleanup or playback EQ on Windows. The installer and unit tests are checked separately from physical audio and MIDI hardware. Real Windows audio routing has not been verified.
 

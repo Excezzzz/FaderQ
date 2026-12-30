@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3
+
+- Restart automatically after a confirmed in-app upgrade. The public 1.0.2 updater still needs one manual restart.
+- Preserve the Linux tray state and honor `--no-midi` in background mode.
+- Check the new Linux executable before switching versions.
+
 ## 1.0.2
 
 - Added English and Russian UI, a notification history, and bottom-right confirmations.
