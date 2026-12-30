@@ -5,7 +5,7 @@ use crate::{
     icons::{self, Icon},
     identity,
     notices::Center,
-    session::{MAX_STRIPS, Preferences},
+    session::{AppLock, Locks, MAX_STRIPS, Preferences},
     theme::{self, Palette},
     tray::{Action, Tray},
 };
@@ -293,6 +293,7 @@ impl eframe::App for App {
         self.controller.resize(self.prefs.app_strips);
         self.controller.update(
             self.prefs.midi && !self.no_midi,
+            &self.prefs.locks,
             &snapshot,
             &self.audio,
             ctx,
@@ -344,14 +345,23 @@ impl eframe::App for App {
                 theme::reveal(ui, Id::new("page"), self.settings as usize);
                 if self.settings {
                     ScrollArea::vertical().show(ui, |ui| self.preferences(ui, c));
-                } else {
-                    mixer(ui, &snapshot, &self.audio, c, &mut self.controller, added);
+                } else if mixer(
+                    ui,
+                    &snapshot,
+                    &self.audio,
+                    c,
+                    &mut self.controller,
+                    added,
+                    &mut self.prefs.locks,
+                ) {
+                    self.save();
                 }
             });
-        let hidden = snapshot
-            .channels
-            .len()
-            .saturating_sub(self.prefs.app_strips);
+        let hidden = snapshot.channels.len().saturating_sub(
+            (0..self.controller.count())
+                .filter(|&i| self.controller.channel(&snapshot, i).is_some())
+                .count(),
+        );
         let message = if hidden == 0 {
             String::new()
         } else {
@@ -379,7 +389,9 @@ fn mixer(
     c: Palette,
     controller: &mut Controller,
     added: bool,
-) {
+    locks: &mut Locks,
+) -> bool {
+    let mut changed = false;
     let area = ui.available_rect_before_wrap();
     let width = 110.;
     let height = area.height() - 16.;
@@ -418,13 +430,64 @@ fn mixer(
                     continue;
                 }
                 let title = format!("{} {:02}", t("CH", "КН"), i + 1);
-                if let Some(ch) = controller.channel(snapshot, i) {
+                let channel = controller.channel(snapshot, i);
+                let locked = locks.contains_key(&i);
+                if locked || channel.is_some_and(|ch| ch.app_key.is_some()) {
+                    let button = Rect::from_center_size(
+                        rect.right_top() + vec2(-13., 10.),
+                        Vec2::splat(22.),
+                    );
+                    let response = ui
+                        .interact(button, Id::new(("app-lock", i)), Sense::click())
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(if locked {
+                            t("Unlock channel", "Открепить приложение")
+                        } else {
+                            t("Lock app to channel", "Закрепить приложение за каналом")
+                        });
+                    let color = if locked || response.hovered() || response.has_focus() {
+                        c.accent
+                    } else {
+                        c.muted
+                    };
+                    icons::channel_lock(ui.painter(), button.center(), 1., color, locked);
+                    if response.clicked() {
+                        if locked {
+                            locks.remove(&i);
+                        } else if let Some(ch) = channel
+                            && let Some(key) = &ch.app_key
+                        {
+                            locks.insert(
+                                i,
+                                AppLock {
+                                    key: key.clone(),
+                                    name: ch.name.clone(),
+                                },
+                            );
+                        }
+                        changed = true;
+                    }
+                }
+                if let Some(ch) = channel {
                     strip(ui, rect, ch, &title, audio, c, controller);
                 } else {
-                    for (dy, label, size) in [
-                        (10., title.as_str(), 12.),
-                        (33., t("Available", "Свободен"), 13.),
-                    ] {
+                    let status = if let Some(lock) = locks.get(&i) {
+                        let name = Rect::from_center_size(
+                            rect.center_top() + vec2(0., 33.),
+                            vec2(w - 10., 22.),
+                        );
+                        ui.place(
+                            name,
+                            Label::new(RichText::new(&lock.name).size(14.).strong())
+                                .truncate()
+                                .halign(Align::Center),
+                        )
+                        .on_hover_text(&lock.name);
+                        (60., t("Offline", "Неактивно"), 13.)
+                    } else {
+                        (33., t("Available", "Свободен"), 13.)
+                    };
+                    for (dy, label, size) in [(10., title.as_str(), 12.), status] {
                         ui.painter().text(
                             rect.center_top() + vec2(0., dy),
                             Align2::CENTER_CENTER,
@@ -442,6 +505,7 @@ fn mixer(
             }
         });
     });
+    changed
 }
 
 fn strip(
@@ -459,7 +523,10 @@ fn strip(
     let top = rect.top();
     let bottom = rect.bottom();
     let p = ui.painter().clone();
-    let select = Rect::from_center_size(pos2(x, top + 10.), vec2(rect.width() - 6., 22.));
+    let mut select = Rect::from_center_size(pos2(x, top + 10.), vec2(rect.width() - 6., 22.));
+    if ch.app_key.is_some() {
+        select.max.x = rect.right() - 24.;
+    }
     if ch.pan.is_some()
         && ui
             .interact(select, id.with("select"), Sense::click())
@@ -673,6 +740,7 @@ fn horizontal_scroll_keeps_master_fixed() {
                         theme::palette(ctx),
                         controller,
                         added,
+                        &mut Locks::new(),
                     );
                 });
             },

@@ -159,7 +159,7 @@ fn update_card(ui: &mut Ui, version: &str, ink: Ink, busy: bool, remove: &mut bo
             if busy {
                 ui.spinner();
             } else {
-                clicked = action(ui, t("Update", "Обновить"), 1., true);
+                clicked = action(ui, t("Update", "Обновить"), 0.86, true);
             }
         });
     });
@@ -197,8 +197,15 @@ fn dismiss(ui: &mut Ui, c: Pos2, ink: Ink) -> bool {
             Sense::click(),
         )
         .on_hover_cursor(CursorIcon::PointingHand);
-    let pen = Stroke::new(1.25_f32, if resp.hovered() { ink.text } else { ink.icon });
-    for v in [vec2(4., 4.), vec2(4., -4.)] {
+    let pen = Stroke::new(
+        1.1_f32,
+        if resp.hovered() {
+            ink.text
+        } else {
+            ink.icon.gamma_multiply(0.75)
+        },
+    );
+    for v in [vec2(3.5, 3.5), vec2(3.5, -3.5)] {
         ui.painter().line_segment([c - v, c + v], pen);
     }
     resp.clicked()
@@ -646,30 +653,58 @@ impl Center {
                                 #[cfg(target_os = "linux")]
                                 Action::Purge => t("Delete and quit", "Удалить и выйти"),
                             };
-                            yes = action(ui, label, 1., true);
-                            close |= action(ui, t("Cancel", "Отмена"), 1., false);
+                            yes = action(ui, label, 0.88, true);
+                            close |= action(ui, t("Cancel", "Отмена"), 0.88, false);
                         });
                     });
                     return;
                 }
                 ui.set_width(w + 24.);
                 ui.spacing_mut().item_spacing = vec2(8., 10.);
-                let (header, _) = card(Kind::Info, light);
-                header.show(ui, |ui| {
-                    ui.set_width(w);
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(t("Notifications", "Уведомления"))
-                                .size(14.)
-                                .color(pal.fg),
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                Frame::new()
+                    .fill(pal.bg)
+                    .inner_margin(Margin::symmetric(8, 1))
+                    .show(ui, |ui| {
+                        ui.set_width(w + 8.);
+                        ui.horizontal(|ui| {
+                            ui.set_height(24.);
+                            ui.label(
+                                RichText::new(t("Notifications", "Уведомления"))
+                                    .size(12.5)
+                                    .color(pal.fg),
+                            );
                             if !self.history.is_empty() {
-                                clear = action(ui, t("Clear all", "Очистить все"), 0.93, false);
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let label = t("Clear all", "Очистить все");
+                                    let galley = ui.painter().layout_no_wrap(
+                                        label.to_owned(),
+                                        FontId::proportional(12.),
+                                        pal.muted,
+                                    );
+                                    let (r, hit) = ui.allocate_exact_size(
+                                        vec2(galley.size().x + 8., 24.),
+                                        Sense::click(),
+                                    );
+                                    let hit = hit.on_hover_cursor(CursorIcon::PointingHand);
+                                    hit.widget_info(|| {
+                                        WidgetInfo::labeled(WidgetType::Button, true, label)
+                                    });
+                                    let hover = theme::motion(
+                                        ui.ctx(),
+                                        hit.id,
+                                        hit.hovered() || hit.has_focus(),
+                                        0.1,
+                                    );
+                                    ui.painter().galley_with_override_text_color(
+                                        r.center() - galley.size() * 0.5,
+                                        galley,
+                                        theme::blend(pal.muted, pal.accent, hover),
+                                    );
+                                    clear = hit.clicked();
+                                });
                             }
                         });
                     });
-                });
                 if let Some((entry, r)) = update {
                     let (frame, ink) = card(Kind::Update, light);
                     frame.show(ui, |ui| {
@@ -689,7 +724,7 @@ impl Center {
                     .peekable();
                 if entries.peek().is_none() {
                     if update.is_none() {
-                        header.show(ui, |ui| {
+                        card(Kind::Info, light).0.show(ui, |ui| {
                             ui.set_width(w);
                             ui.weak(t("No notifications", "Нет уведомлений"));
                         });

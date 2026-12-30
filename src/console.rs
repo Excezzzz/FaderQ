@@ -540,6 +540,7 @@ fn choose(
     index: usize,
     current: &str,
     items: &[crate::mixer::Channel],
+    mixer: Option<&crate::mixer::Mixer>,
     s: f32,
 ) -> Option<crate::mixer::Channel> {
     let pal = crate::theme::palette(ui.ctx());
@@ -554,6 +555,29 @@ fn choose(
             .or_else(|| current.strip_suffix(" Digital Stereo (HDMI)"))
             .unwrap_or(current)
     };
+    if let Some(m) = mixer
+        && !m.is_auto(index)
+        && !m.strips[index].key.is_empty()
+    {
+        let font = FontId::proportional(14. * s);
+        let mut job = text::LayoutJob::simple(short.to_owned(), font, pal.fg, r.width() - 10. * s);
+        job.wrap.max_rows = 1;
+        let galley = ui.painter().layout_job(job);
+        ui.painter()
+            .galley(r.center() - galley.size() * 0.5, galley, pal.fg);
+        child
+            .allocate_rect(r, Sense::hover())
+            .on_hover_text(format!(
+                "{} · {}\n{}",
+                current,
+                m.strips[index].key,
+                tr(
+                    "Unlock to change application",
+                    "Снимите замок, чтобы сменить приложение"
+                )
+            ));
+        return None;
+    }
     crate::theme::dropdown(&mut child, index, r, s)
         .selected_text(
             RichText::new(short)
@@ -570,11 +594,23 @@ fn choose(
                 ui.label(tr("No active streams", "Нет активных потоков"));
             }
             for item in items {
+                let locked = mixer.and_then(|m| m.locked_slot(&item.key));
+                let name = item.display_label();
+                let mut label = name.to_string();
+                if items
+                    .iter()
+                    .any(|a| a.key != item.key && a.display_label() == name)
+                {
+                    label.push_str(&format!(" · {}", item.key));
+                }
+                if let Some(slot) = locked {
+                    label.push_str(&format!(" · {} {:02}", tr("CH", "Канал"), slot + 1));
+                }
+                let selected = mixer.map_or(name == current, |m| m.strips[index].key == item.key);
+                let button = Button::selectable(selected, RichText::new(label).size(14. * s));
                 if ui
-                    .selectable_label(
-                        item.display_label() == current,
-                        RichText::new(item.display_label()).size(14. * s),
-                    )
+                    .add_enabled(locked.is_none(), button)
+                    .on_hover_text(&item.key)
                     .clicked()
                 {
                     picked = Some(item.clone());
@@ -939,9 +975,9 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                 )
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_text(if pinned {
-                    tr("Allow automatic assignment", "Разрешить автоназначение")
+                    tr("Unlock channel", "Открепить канал")
                 } else {
-                    tr("Reserve this channel", "Закрепить канал")
+                    tr("Lock channel", "Закрепить канал")
                 });
             if pinned || ui.rect_contains_pointer(col) || pin.has_focus() {
                 let ink = if pin.hovered() {
@@ -951,20 +987,7 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                 } else {
                     pal.muted
                 };
-                let point = |x, y| center + vec2(x, y) * s;
-                let stroke = Stroke::new(1.3 * s, ink);
-                p.add(Shape::closed_line(
-                    vec![
-                        point(-3., -6.),
-                        point(3., -6.),
-                        point(3., -1.),
-                        point(5., 2.),
-                        point(-5., 2.),
-                        point(-3., -1.),
-                    ],
-                    stroke,
-                ));
-                p.line_segment([point(0., 2.), point(0., 7.)], stroke);
+                crate::icons::channel_lock(&p, center, s, ink, pinned);
             }
             if pin.clicked() {
                 m.set_auto(i, pinned);
@@ -1000,9 +1023,9 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                 if !master
                     && ui
                         .button(if m.is_auto(i) {
-                            tr("Reserve this channel", "Закрепить канал")
+                            tr("Lock channel", "Закрепить канал")
                         } else {
-                            tr("Allow automatic assignment", "Разрешить автоназначение")
+                            tr("Unlock channel", "Открепить канал")
                         })
                         .clicked()
                 {
@@ -1010,6 +1033,7 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                     ui.close();
                 }
                 if !master
+                    && m.is_auto(i)
                     && !m.strips[i].key.is_empty()
                     && ui
                         .button(tr("Unassign channel", "Снять назначение"))
@@ -1035,6 +1059,7 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                 c.display_label()
             },
             if master { &m.sinks } else { &m.apps },
+            (!master).then_some(&*m),
             s,
         ) {
             assign = Some((i, ch));
@@ -1300,7 +1325,8 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                 .iter()
                 .find(|dest| dest.destination == c.destination)
                 .map_or(tr("Mixed", "Разные"), |d| d.display_label());
-            if let Some(item) = choose(ui, row(y + 30. * s), n + 1 + i, current, &m.sinks, s) {
+            if let Some(item) = choose(ui, row(y + 30. * s), n + 1 + i, current, &m.sinks, None, s)
+            {
                 route = Some((i, item.key));
             }
         }

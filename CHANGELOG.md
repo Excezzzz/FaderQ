@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.7
+
+- Use the padlock beside a channel number to reserve the strip for an app. Unlock it before reassigning it. Locked strips stay reserved while the app is offline.
+- Exact app identities take priority. A single matching versioned build can reclaim a strip. Linux groups streams that report the same application ID.
+- Restore saved mix settings on Linux even when an app restarts between scans and reuses a stream index.
+- Click the bell to open or close history. The compact header has a single Clear all action.
+
 ## 1.0.6
 
 - Click the bell to open or close notification history on the right. The transition follows the animation speed and reduced motion settings.

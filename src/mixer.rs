@@ -83,8 +83,11 @@ impl Discovery {
 pub struct Channel {
     pub key: String,
     pub label: String,
+    // Preserve the saved key when the only live build has a version suffix.
+    live_key: Option<String>,
     pub ids: Vec<String>,
     widths: Vec<u8>,
+    serials: Vec<u64>,
     pub destination: Option<u64>,
     pub level: f32,
     pub pan: f32,
@@ -94,7 +97,34 @@ pub struct Channel {
     pending: Option<f32>,
     pending_pan: Option<f32>,
 }
+// Only recognize explicit dotted versions at the end of a name. IDs such
+// as org.foo.Player2, edition names and beta/stable channels stay distinct.
+fn version_family(key: &str) -> &str {
+    let stem = key
+        .strip_suffix(".exe")
+        .or_else(|| key.strip_suffix(".AppImage"))
+        .unwrap_or(key);
+    let Some((base, tail)) = stem.rsplit_once([' ', '-', '_']) else {
+        return stem;
+    };
+    let number = tail.strip_prefix(['v', 'V']).unwrap_or(tail);
+    if !base.is_empty()
+        && number.contains('.')
+        && number
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    {
+        base
+    } else {
+        stem
+    }
+}
+
 impl Channel {
+    fn endpoint_key(&self) -> &str {
+        self.live_key.as_deref().unwrap_or(&self.key)
+    }
+
     pub fn display_label(&self) -> &str {
         if self.ids.first().is_some_and(|id| id == "demo") {
             match self.key.as_str() {
@@ -196,6 +226,7 @@ fn channels(rows: Vec<Endpoint>, sink: bool) -> Vec<Channel> {
         if let Some(ch) = res.iter_mut().find(|c| c.key == key) {
             ch.ids.push(id);
             ch.widths.push(v.channels);
+            ch.serials.push(v.serial);
             if ch.destination != destination {
                 ch.destination = None;
             }
@@ -213,6 +244,7 @@ fn channels(rows: Vec<Endpoint>, sink: bool) -> Vec<Channel> {
                 label,
                 ids: vec![id],
                 widths: vec![v.channels],
+                serials: vec![v.serial],
                 destination,
                 level,
                 pan: pan.unwrap_or_default(),
@@ -384,7 +416,18 @@ impl Mixer {
         }
         self.refresh = None;
     }
+    pub fn locked_slot(&self, key: &str) -> Option<usize> {
+        (0..self.channel_count())
+            .find(|&i| !key.is_empty() && self.strips[i].key == key && !self.is_auto(i))
+    }
     pub fn assign(&mut self, i: usize, mut ch: Channel) {
+        if i >= self.strips.len()
+            || (i < self.channel_count()
+                && ((!self.is_auto(i) && !self.strips[i].key.is_empty())
+                    || self.locked_slot(&ch.key).is_some()))
+        {
+            return;
+        }
         self.invalidate_read();
         self.state.empty.remove(&i);
         let master = self.strips.len() - 1;
@@ -479,6 +522,31 @@ impl Mixer {
             default_sink: self.strips.last().is_some_and(|c| c.key.is_empty()),
         }
     }
+    fn match_locked_builds(&mut self) {
+        let slots = &self.strips[..self.channel_count()];
+        for (i, slot) in slots.iter().enumerate() {
+            if slot.key.is_empty() || self.is_auto(i) || self.apps.iter().any(|a| a.key == slot.key)
+            {
+                continue;
+            }
+            let family = version_family(&slot.key);
+            let related = |key: &str| version_family(key) == family;
+            // Do not steal a sibling build or guess between two live versions.
+            if slots.iter().filter(|s| related(&s.key)).count() != 1 {
+                continue;
+            }
+            let mut candidates = self.apps.iter_mut().filter(|a| related(&a.key));
+            if let Some(app) = candidates.next()
+                && candidates.next().is_none()
+                && (family != slot.key || family != app.key)
+                && [".exe", ".AppImage"]
+                    .iter()
+                    .all(|ext| slot.key.ends_with(ext) == app.key.ends_with(ext))
+            {
+                app.live_key = Some(std::mem::replace(&mut app.key, slot.key.clone()));
+            }
+        }
+    }
     fn merge(&mut self, snapshot: Snapshot) {
         let Snapshot {
             inputs,
@@ -494,6 +562,7 @@ impl Mixer {
             pool.iter().any(|e| e.serial == *serial && e.key == *key)
         });
         self.apps = channels(streams, false);
+        self.match_locked_builds();
         self.sinks = channels(sinks, true);
         let master = self.strips.len() - 1;
         if let Some(key) = default_sink
@@ -507,12 +576,26 @@ impl Mixer {
             let c = &mut self.strips[i];
             let pool = if i == master { &self.sinks } else { &self.apps };
             if let Some(new) = pool.iter().find(|a| a.key == c.key) {
-                if i != master && new.ids.iter().any(|id| !c.ids.contains(id)) {
-                    restore.push((i, c.ids.clone()));
+                let same = c.ids == new.ids
+                    && c.serials == new.serials
+                    && c.endpoint_key() == new.endpoint_key();
+                if i != master && !same {
+                    let retained: Vec<_> = c
+                        .ids
+                        .iter()
+                        .zip(&c.serials)
+                        .filter(|pair| {
+                            c.endpoint_key() == new.endpoint_key()
+                                && new.ids.iter().zip(&new.serials).any(|live| live == *pair)
+                        })
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                    if retained.len() < new.ids.len() {
+                        restore.push((i, retained));
+                    }
                 }
-                let picked = c.picked && c.ids == new.ids && (c.level - new.level).abs() < 0.002;
-                let silent_pan =
-                    (new.stereo && new.level == 0. && c.ids == new.ids).then_some(c.pan);
+                let picked = c.picked && same && (c.level - new.level).abs() < 0.002;
+                let silent_pan = (new.stereo && new.level == 0. && same).then_some(c.pan);
                 *c = new.clone();
                 if let Some(pan) = silent_pan {
                     c.pan = pan;
@@ -526,6 +609,7 @@ impl Mixer {
                 self.baseline.remove(&c.key);
                 c.ids.clear();
                 c.widths.clear();
+                c.serials.clear();
                 c.destination = None;
                 c.pending = None;
                 c.pending_pan = None;
@@ -585,7 +669,7 @@ impl Mixer {
         self.strips[i] = Channel::default();
     }
     pub fn clear(&mut self, i: usize) {
-        if i + 1 >= self.strips.len() {
+        if !self.is_auto(i) {
             return;
         }
         self.invalidate_read();
@@ -612,7 +696,8 @@ impl Mixer {
             c.pan = pan;
             c.muted = muted;
             if self.live {
-                self.undo_changes(Some((master, &key)));
+                let actual = c.endpoint_key().to_string();
+                self.undo_changes(Some((master, &actual)));
                 self.refresh = None;
             }
             self.state.levels.remove(&key);
@@ -691,13 +776,19 @@ impl Mixer {
         } else {
             vec![]
         };
-        for row in endpoints.into_iter().filter(|v| v.key == c.key) {
+        for row in endpoints.into_iter().filter(|v| v.key == c.endpoint_key()) {
             let id = if master {
                 row.key.clone()
             } else {
                 row.index.to_string()
             };
-            if !c.ids.contains(&id) || existing.contains(&id) {
+            if !c
+                .ids
+                .iter()
+                .zip(&c.serials)
+                .any(|(index, serial)| *index == id && *serial == row.serial)
+                || existing.contains(&id)
+            {
                 continue;
             }
             let key = (master, row.serial, row.key.clone());
@@ -1012,6 +1103,75 @@ mod tests {
     }
 
     #[test]
+    fn lock_blocks_both_sides_of_assignment_until_unlocked() {
+        let mut m = Mixer::new(2, false);
+        m.merge(streams(&[(1, "Player"), (2, "Chat")]));
+        m.set_auto(1, false);
+        m.assign(0, m.apps[1].clone());
+        m.assign(1, m.apps[0].clone());
+        m.clear(1);
+        assert_eq!(keys(&m), ["Player", "Chat", "Output"]);
+        m.merge(streams(&[(3, "Other"), (1, "Player")]));
+        m.sort_auto();
+        assert_eq!(keys(&m), ["Player", "Chat", "Output"]);
+        m.set_auto(1, true);
+        assert_eq!(keys(&m), ["Player", "Other", "Output"]);
+    }
+    #[test]
+    fn versioned_lock_keeps_original_identity_and_prefers_exact_stream() {
+        let mut m = Mixer::new(2, false);
+        m.merge(streams(&[(1, "Player-1.0")]));
+        m.set_auto(0, false);
+        m.volume(0, 0.42, None, true);
+        m.merge(streams(&[(2, "Player-2.0")]));
+        assert_eq!(m.strips[0].endpoint_key(), "Player-2.0");
+        assert_eq!(m.strips[0].level, 0.42);
+        assert_eq!(m.bindings()[0].0, "Player-1.0");
+        m.merge(streams(&[(2, "Player-2.0"), (3, "Player-1.0")]));
+        assert_eq!(m.strips[0].ids, ["3"]);
+        assert_eq!(m.strips[1].ids, ["2"]);
+        m.merge(streams(&[(2, "Player-2.0")]));
+        assert!(m.strips[0].ids.is_empty());
+        assert_eq!(m.strips[1].ids, ["2"]);
+    }
+    #[test]
+    fn stable_app_id_survives_label_change_and_recycled_stream_index() {
+        let mut m = Mixer::new(2, false);
+        let mut first = streams(&[(1, "org.app.editor"), (2, "org.app.editor.beta")]);
+        first.streams[0].label = "Editor 1".into();
+        first.streams[1].label = "Editor 1".into();
+        m.merge(first);
+        m.set_auto(0, false);
+        m.volume(0, 0.42, None, true);
+        m.mute(0);
+        let mut next = streams(&[(1, "org.app.editor"), (2, "org.app.editor.beta")]);
+        next.streams[0].label = "Editor 2".into();
+        next.streams[0].serial = 103;
+        m.merge(next);
+        assert_eq!(m.strips[0].label, "Editor 2");
+        assert!(m.strips[0].muted && !m.strips[1].muted);
+        assert_eq!(m.strips[0].level, 0.42);
+        assert!(!m.strips[0].picked);
+        assert_eq!(m.strips[1].level, 0.8);
+    }
+    #[test]
+    fn ambiguous_versions_and_editions_do_not_match() {
+        let mut m = Mixer::new(2, false);
+        m.merge(streams(&[(1, "jack.Player v1.2")]));
+        m.set_auto(0, false);
+        m.merge(streams(&[(2, "jack.Player v1.3"), (3, "jack.Player v2.0")]));
+        assert!(m.strips[0].ids.is_empty());
+        for key in [
+            "Player2",
+            "Player-2",
+            "org.Player.2",
+            "Player Beta",
+            "Player-2.0-beta",
+        ] {
+            assert_ne!(version_family(key), "Player");
+        }
+    }
+    #[test]
     fn returning_app_keeps_its_slot_even_if_another_is_discovered_first() {
         let mut m = Mixer::new(4, false);
         m.merge(streams(&[(1, "A"), (2, "B"), (3, "C"), (4, "B")]));
@@ -1193,6 +1353,7 @@ mod tests {
         assert!(m.inputs.is_empty());
         assert!(jobs.try_recv().unwrap().mic);
 
+        m.set_auto(0, true);
         m.assign(0, m.apps[0].clone());
         responses.send(Err("late error".into())).unwrap();
         m.tick(true);

@@ -263,7 +263,7 @@ pub fn recording_devices() -> Result<Vec<(String, String)>, String> {
 }
 pub fn playback() -> Result<Vec<Endpoint>, String> {
     query!(get_sink_input_info_list, v, {
-        let prop = |key| v.proplist.get_str(key);
+        let prop = |key| v.proplist.get_str(key).filter(|s| !s.trim().is_empty());
         let bridge = prop("node.name").is_some_and(|s| s.starts_with("fq-jack-out-"));
         prop("application.name")
             .or_else(|| prop("application.process.binary"))

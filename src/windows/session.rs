@@ -3,6 +3,13 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct AppLock {
+    pub key: String,
+    pub name: String,
+}
+pub type Locks = std::collections::BTreeMap<usize, AppLock>;
+
 pub const DEFAULT_STRIPS: usize = 8;
 pub const MAX_STRIPS: usize = 64;
 
@@ -16,6 +23,7 @@ pub struct Preferences {
     pub background: bool,
     pub midi: bool,
     pub app_strips: usize,
+    pub locks: Locks,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -27,6 +35,7 @@ impl Default for Preferences {
             background: true,
             midi: true,
             app_strips: DEFAULT_STRIPS,
+            locks: Locks::new(),
         }
     }
 }
@@ -69,6 +78,14 @@ impl Preferences {
 fn strip_count_migrates_and_round_trips() {
     let mut prefs: Preferences = serde_json::from_str(r#"{"light":true}"#).unwrap();
     assert_eq!(prefs.app_strips, 8);
+    assert!(prefs.locks.is_empty());
+    prefs.locks.insert(
+        12,
+        AppLock {
+            key: "player.exe".into(),
+            name: "Player".into(),
+        },
+    );
     prefs.app_strips = 14;
     assert_eq!(
         serde_json::from_str::<Preferences>(&serde_json::to_string(&prefs).unwrap()).unwrap(),

@@ -140,3 +140,26 @@ pub fn draw(p: &Painter, center: Pos2, icon: Icon, s: f32, color: Color32) {
         }
     }
 }
+
+/// A closed shackle reserves the strip. An open one allows reassignment.
+pub fn channel_lock(p: &Painter, center: Pos2, s: f32, color: Color32, locked: bool) {
+    let point = |x, y| center + vec2(x, y) * s;
+    let pen = Stroke::new(1.3 * s, color);
+    p.rect_stroke(
+        Rect::from_min_max(point(-5.4, -1.), point(5.4, 7.)),
+        2. * s,
+        pen,
+        StrokeKind::Middle,
+    );
+    let x = if locked { 0. } else { 1.6 };
+    let mut shackle = vec![point(x - 3.5, -1.)];
+    for i in 0..=12 {
+        let a = std::f32::consts::PI * i as f32 / 12.;
+        shackle.push(point(x - 3.5 * a.cos(), -3.4 - 3.5 * a.sin()));
+    }
+    if locked {
+        shackle.push(point(3.5, -1.));
+    }
+    p.add(Shape::line(shackle, pen));
+    p.line_segment([point(0., 2.2), point(0., 3.8)], pen);
+}

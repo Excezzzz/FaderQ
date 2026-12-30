@@ -1,11 +1,11 @@
 use crate::{
-    audio::{Audio, Channel, Snapshot},
+    audio::{Audio, Channel, Snapshot, version_family},
     i18n::t,
     input::Live,
     learn::Action,
     midi::{self, Event, Key, Profile},
     notices::Center,
-    session::{DEFAULT_STRIPS, MAX_STRIPS},
+    session::{DEFAULT_STRIPS, Locks, MAX_STRIPS},
     zoom,
 };
 use std::time::{Duration, Instant};
@@ -133,6 +133,39 @@ pub struct Controller {
     mic: Strip,
     pan_target: Option<String>,
 }
+
+// Exact paths win. Follow an update only when neither a sibling lock nor
+// a second installed build can make the replacement ambiguous.
+fn lock_targets<'a>(
+    s: &'a Snapshot,
+    locks: &'a Locks,
+    count: usize,
+) -> std::collections::BTreeMap<usize, &'a str> {
+    let keys = || s.channels.iter().filter_map(|ch| ch.app_key.as_deref());
+    locks
+        .range(..count)
+        .map(|(&i, lock)| {
+            let exact = lock.key.as_str();
+            if keys().any(|key| key == exact) {
+                return (i, exact);
+            }
+            let family = version_family(exact);
+            if family != exact
+                && !locks
+                    .values()
+                    .any(|other| other.key != exact && version_family(&other.key) == family)
+            {
+                let mut candidates = keys().filter(|key| version_family(key) == family);
+                if let Some(key) = candidates.next()
+                    && candidates.all(|other| other == key)
+                {
+                    return (i, key);
+                }
+            }
+            (i, exact)
+        })
+        .collect()
+}
 impl Controller {
     pub fn new() -> Self {
         let profile = zoom::profile();
@@ -208,21 +241,46 @@ impl Controller {
     pub fn select(&mut self, ch: &Channel) {
         self.pan_target = ch.pan.map(|_| ch.id.clone());
     }
-    fn assign(&mut self, s: &Snapshot) {
+    fn assign(&mut self, s: &Snapshot, locks: &Locks) {
         self.master.bind(s.master.as_ref());
         self.mic.bind(s.mic.as_ref());
-        for slot in &mut self.slots {
-            if slot
-                .id
-                .as_ref()
-                .is_some_and(|id| !s.channels.iter().any(|ch| &ch.id == id))
-            {
+        let targets = lock_targets(s, locks, self.count());
+        // Keep live instances first, including multiple sessions of the same app.
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            if slot.id.as_ref().is_some_and(|id| {
+                !s.channels.iter().any(|ch| {
+                    &ch.id == id
+                        && targets
+                            .get(&i)
+                            .is_none_or(|key| ch.app_key.as_deref() == Some(*key))
+                })
+            }) {
                 slot.bind(None);
+            }
+        }
+        // A restored strip can reclaim a session temporarily shown elsewhere.
+        for (&i, &key) in &targets {
+            if self.slots[i].id.is_some() {
+                continue;
+            }
+            if let Some(ch) = s.channels.iter().find(|ch| {
+                ch.app_key.as_deref() == Some(key)
+                    && self.slot(&ch.id).is_none_or(|j| !locks.contains_key(&j))
+            }) {
+                if let Some(j) = self.slot(&ch.id) {
+                    self.slots[j].bind(None);
+                }
+                self.slots[i].bind(Some(ch));
             }
         }
         for ch in &s.channels {
             if self.slot(&ch.id).is_none() {
-                let Some(slot) = self.slots.iter_mut().find(|slot| slot.id.is_none()) else {
+                let Some((_, slot)) = self
+                    .slots
+                    .iter_mut()
+                    .enumerate()
+                    .find(|(i, slot)| slot.id.is_none() && !locks.contains_key(i))
+                else {
                     break;
                 };
                 slot.bind(Some(ch));
@@ -239,12 +297,13 @@ impl Controller {
     pub fn update(
         &mut self,
         enabled: bool,
+        locks: &Locks,
         s: &Snapshot,
         audio: &Audio,
         ctx: &eframe::egui::Context,
         notices: &mut Center,
     ) {
-        self.assign(s);
+        self.assign(s, locks);
         if !enabled {
             self.learn.disconnected();
             self.input = None;
@@ -439,13 +498,13 @@ fn assignments_and_pickup() {
             ..Default::default()
         });
     }
-    c.assign(&s);
+    c.assign(&s, &Locks::new());
     s.channels.remove(0);
     s.channels.push(Channel {
         id: "D".into(),
         ..Default::default()
     });
-    c.assign(&s);
+    c.assign(&s, &Locks::new());
     assert_eq!(c.slot("B"), Some(1));
     assert_eq!(c.slot("D"), Some(0));
     assert!(!c.slots[0].fader.accept(Key::Bend(0), 0.1, 0.7));
@@ -468,11 +527,11 @@ fn app_nine_never_takes_master() {
             .collect(),
         ..Default::default()
     };
-    c.assign(&s);
+    c.assign(&s, &Locks::new());
     assert_eq!(c.count(), 8);
     assert_eq!(c.slot("8"), None);
     c.resize(10);
-    c.assign(&s);
+    c.assign(&s, &Locks::new());
     assert_eq!(c.channel(&s, 8).unwrap().id, "8");
     assert_eq!(c.master.id.as_deref(), Some("master"));
     assert!(matches!(
@@ -485,10 +544,10 @@ fn app_nine_never_takes_master() {
         Some(Action::Volume(None, _))
     ));
     s.channels.reverse();
-    c.assign(&s);
+    c.assign(&s, &Locks::new());
     assert_eq!(c.slot("8"), Some(8));
     c.resize(1);
-    c.assign(&s);
+    c.assign(&s, &Locks::new());
     assert_eq!(c.channel(&s, 0).unwrap().id, "0");
     assert_eq!(c.master.id.as_deref(), Some("master"));
 }
@@ -538,7 +597,7 @@ fn mouse_changes_rearm_pickup_before_audio_refresh() {
         }),
         ..Default::default()
     };
-    c.assign(&s);
+    c.assign(&s, &Locks::new());
     let ch = s.master.as_ref().unwrap();
     let key = Key::Bend(8);
     c.master.apply(ch, key, Action::Volume(None, 0.5));
@@ -550,4 +609,108 @@ fn mouse_changes_rearm_pickup_before_audio_refresh() {
     assert_eq!(c.values(ch), (0.8, Some(0.25), true));
     c.master.apply(ch, key, Action::Volume(None, 0.9));
     assert_eq!(c.values(ch).0, 0.9);
+}
+
+#[test]
+fn locked_strip_waits_for_its_app_and_resets_pickup() {
+    let channel = |id: &str, key: &str| Channel {
+        id: id.into(),
+        name: "Player".into(),
+        app_key: Some(key.into()),
+        ..Default::default()
+    };
+    let mut c = Controller::new();
+    c.resize(2);
+    let mut s = Snapshot {
+        channels: vec![channel("one", "stable"), channel("two", "beta")],
+        ..Default::default()
+    };
+    let mut locks = Locks::new();
+    locks.insert(
+        0,
+        crate::session::AppLock {
+            key: "stable".into(),
+            name: "Player".into(),
+        },
+    );
+    c.assign(&s, &locks);
+    c.slots[0].fader.last = Some(0.7);
+    s.channels.remove(0);
+    s.channels.push(channel("three", "portable"));
+    c.assign(&s, &locks);
+    assert!(c.channel(&s, 0).is_none());
+    assert_eq!(c.slot("two"), Some(1));
+    s.channels.push(channel("new", "stable"));
+    c.assign(&s, &locks);
+    assert_eq!(c.slot("new"), Some(0));
+    assert!(c.slots[0].fader.last.is_none());
+    locks.clear();
+    s.channels.pop();
+    c.assign(&s, &locks);
+    assert_eq!(c.slot("three"), Some(0));
+}
+
+#[test]
+fn restoring_locks_preserves_distinct_live_sessions() {
+    let mut c = Controller::new();
+    c.resize(1);
+    let mut s = Snapshot::default();
+    for id in ["one", "two"] {
+        s.channels.push(Channel {
+            id: id.into(),
+            app_key: Some("player".into()),
+            ..Default::default()
+        });
+    }
+    let lock = crate::session::AppLock {
+        key: "player".into(),
+        name: "Player".into(),
+    };
+    let mut locks = Locks::from([(1, lock.clone())]);
+    c.assign(&s, &locks);
+    assert_eq!(c.slot("one"), Some(0));
+    c.resize(2);
+    c.assign(&s, &locks);
+    assert_eq!(c.slot("one"), Some(1));
+    assert_eq!(c.slot("two"), Some(0));
+    locks.insert(0, lock);
+    s.channels.reverse();
+    c.assign(&s, &locks);
+    assert_eq!(c.slot("one"), Some(1));
+    s.channels.pop();
+    c.assign(&s, &locks);
+    assert_eq!(c.slot("two"), Some(0));
+    assert!(c.channel(&s, 1).is_none());
+}
+
+#[test]
+fn versioned_lock_prefers_exact_path_and_skips_ambiguous_updates() {
+    let path = |v| format!("c:/player/app-{v}.0/player.exe");
+    let app = |v| Channel {
+        id: format!("session-{v}"),
+        app_key: Some(path(v)),
+        ..Default::default()
+    };
+    let locks = Locks::from([(
+        0,
+        crate::session::AppLock {
+            key: path(1),
+            name: "Player".into(),
+        },
+    )]);
+    let mut c = Controller::new();
+    c.resize(3);
+    let mut s = Snapshot {
+        channels: vec![app(2)],
+        ..Default::default()
+    };
+    c.assign(&s, &locks);
+    assert_eq!(c.slot("session-2"), Some(0));
+    s.channels.push(app(3));
+    c.assign(&s, &locks);
+    assert!(c.channel(&s, 0).is_none());
+    s.channels.push(app(1));
+    c.assign(&s, &locks);
+    assert_eq!(c.slot("session-1"), Some(0));
+    assert_eq!(locks[&0].key, path(1));
 }

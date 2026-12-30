@@ -46,6 +46,7 @@ pub struct Snapshot {
 pub struct Channel {
     pub id: String,
     pub name: String,
+    pub app_key: Option<String>,
     pub volume: f32,
     pub muted: bool,
     pub pan: Option<f32>,
@@ -265,6 +266,7 @@ impl Mixer {
             self.strips.push(Strip {
                 id: format!("device:{id}"),
                 name,
+                app_key: None,
                 meter: device.Activate(CLSCTX_ALL, None).ok(),
                 control: Control::Endpoint(flow, volume),
             });
@@ -312,6 +314,7 @@ enum Control {
 struct Strip {
     id: String,
     name: String,
+    app_key: Option<String>,
     meter: Option<IAudioMeterInformation>,
     control: Control,
 }
@@ -322,19 +325,35 @@ impl Strip {
         unsafe {
             let id = take_string(info.GetSessionInstanceIdentifier()?);
             let pid = info.GetProcessId().unwrap_or_default();
-            let name = if info.IsSystemSoundsSession() == S_OK {
+            let system = info.IsSystemSoundsSession() == S_OK;
+            let path = (!system && pid != 0).then(|| process_path(pid)).flatten();
+            let app_key = if system {
+                Some("system-sounds".into())
+            } else {
+                path.as_deref()
+                    .map(|path| path.replace('\\', "/").to_lowercase())
+            };
+            let name = if system {
                 t("System Sounds", "Системные звуки").into()
             } else {
                 info.GetDisplayName()
                     .ok()
                     .map(|s| take_string(s))
                     .filter(|s| !s.trim().is_empty() && !s.starts_with('@'))
-                    .or_else(|| process_name(pid))
+                    .or_else(|| {
+                        Some(
+                            Path::new(path.as_deref()?)
+                                .file_stem()?
+                                .to_string_lossy()
+                                .into_owned(),
+                        )
+                    })
                     .unwrap_or_else(|| format!("{} {pid}", t("Application", "Приложение")))
             };
             Ok(Self {
                 id: format!("session:{id}"),
                 name,
+                app_key,
                 meter: session.cast().ok(),
                 control: Control::Session(session.cast()?, session.cast().ok()),
             })
@@ -367,6 +386,7 @@ impl Strip {
             Ok(Channel {
                 id: self.id.clone(),
                 name: self.name.clone(),
+                app_key: self.app_key.clone(),
                 volume,
                 muted: muted.as_bool(),
                 pan: self.stereo().and_then(|[l, r]| {
@@ -434,7 +454,7 @@ fn device_name(device: &IMMDevice) -> Result<String> {
     }
 }
 
-fn process_name(pid: u32) -> Option<String> {
+fn process_path(pid: u32) -> Option<String> {
     let mut buffer = vec![0; 32768];
     let mut len = buffer.len() as u32;
     unsafe {
@@ -448,6 +468,80 @@ fn process_name(pid: u32) -> Option<String> {
         let _ = CloseHandle(process);
         result.ok()?;
     }
-    let path = String::from_utf16_lossy(&buffer[..len as usize]);
-    Some(Path::new(&path).file_stem()?.to_string_lossy().into_owned())
+    String::from_utf16(&buffer[..len as usize])
+        .ok()
+        .filter(|s| !s.is_empty())
+}
+
+// Preserve the installation root, release channel and executable. Only
+// replace version fields in known updater and Windows Store layouts.
+pub fn version_family(path: &str) -> String {
+    fn version(value: &str) -> bool {
+        let parts = value.split('.').collect::<Vec<_>>();
+        (2..=4).contains(&parts.len())
+            && parts
+                .iter()
+                .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    }
+    let mut parts = path.split('/').collect::<Vec<_>>();
+    let package;
+    for i in 1..parts.len().saturating_sub(1) {
+        let dir = parts[i];
+        if dir.strip_prefix("app-").is_some_and(version) {
+            parts[i] = "app-*";
+        } else if parts[i - 1] == "windowsapps" {
+            let mut fields = dir.splitn(3, '_');
+            if let (Some(name), Some(v), Some(rest)) = (fields.next(), fields.next(), fields.next())
+                && version(v)
+            {
+                package = format!("{name}_*_{rest}");
+                parts[i] = &package;
+                break;
+            }
+        }
+    }
+    let mut family = parts.join("/");
+    if let Some(exe) = family.strip_suffix(".exe")
+        && let Some((base, v)) = exe.rsplit_once(['-', '_', ' '])
+        && !base.ends_with('/')
+        && !base.is_empty()
+        && version(v.strip_prefix('v').unwrap_or(v))
+    {
+        family = format!("{base}-*.exe");
+    }
+    family
+}
+
+#[test]
+fn app_identity_keeps_installation_and_release_channel() {
+    assert_eq!(
+        version_family("apps/player-1.2.exe"),
+        version_family("apps/player-2.0.exe")
+    );
+    assert_ne!(
+        version_family("apps/player-beta-1.2.exe"),
+        version_family("apps/player-2.0.exe")
+    );
+    let stable = version_family("c:/apps/player/app-1.2.3/player.exe");
+    assert_eq!(
+        stable,
+        version_family("c:/apps/player/app-2.0.0/player.exe")
+    );
+    for other in [
+        "d:/apps/player/app-2.0.0/player.exe",
+        "c:/apps/player-beta/app-2.0.0/player.exe",
+        "c:/apps/player/app-2.0.0-beta/player.exe",
+        "c:/apps/player/app-2.0.0/other.exe",
+    ] {
+        assert_ne!(stable, version_family(other));
+    }
+    let store = version_family("c:/windowsapps/player_1.2.3.4_x64__vendor/player.exe");
+    assert_eq!(
+        store,
+        version_family("c:/windowsapps/player_2.0.0.0_x64__vendor/player.exe")
+    );
+    assert_ne!(
+        store,
+        version_family("c:/windowsapps/player_2.0.0.0_x64__other/player.exe")
+    );
 }
