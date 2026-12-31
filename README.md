@@ -48,7 +48,7 @@ To try the interface without opening MIDI ports or changing audio routes, run `f
 
 ## Current limits
 
-- Zoom R8 is the hardware-tested profile. Zoom R16/R24, Korg nanoKONTROL2, AKAI MIDImix, Behringer X-Touch, X-Touch Mini, BCF2000, Novation Launch Control XL, PreSonus FaderPort v2 and Mackie Control Universal have experimental mappings tested with synthetic MIDI only. See the [device notes](docs/DEVICES.md) and [hardware measurements](docs/HARDWARE.md) in Russian.
+- Zoom R8 is the hardware-tested profile. Zoom R16/R24, Korg nanoKONTROL2, AKAI MIDImix, Behringer X-Touch, X-Touch Mini, BCF2000, Novation Launch Control XL, PreSonus FaderPort v2 and Mackie Control Universal have experimental mappings tested with synthetic MIDI only. See the [controller guide](docs/DEVICES.md) in Russian.
 - Apps with a fixed output can bypass the system EQ. Switching hardware or quitting can briefly interrupt playback.
 - The limiter controls sample peaks. It does not measure intersample peaks.
 - Profiles are stored locally in SQLite. Package removal keeps them. See [how to remove saved data](docs/QUICKSTART.md#install-or-remove).

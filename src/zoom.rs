@@ -57,34 +57,31 @@ fn recorded_buttons_and_wheel() {
     let profile = profile();
     let mut monitor = Monitor::new(&profile);
     let mut counts = [0; 5];
-    for line in include_str!("../fixtures/zoom-r8-controls.aseqdump")
-        .lines()
-        .skip(2)
-    {
+    for line in include_str!("../fixtures/zoom-r8-controls.aseqdump").lines() {
         let fields: Vec<_> = line.split_whitespace().collect();
         let byte = |i: usize| fields[i].trim_end_matches(',').parse::<u8>().unwrap();
-        let channel = byte(4);
-        match (fields[2], fields[3]) {
+        let channel = byte(2);
+        match (fields[0], fields[1]) {
             ("Note", "on") => {
                 counts[0] += 1;
-                monitor.receive(&profile, &[0x90 | channel, byte(6), byte(8)]);
-                assert!(monitor.held.contains(&(channel, byte(6))));
+                monitor.receive(&profile, &[0x90 | channel, byte(4), byte(6)]);
+                assert!(monitor.held.contains(&(channel, byte(4))));
             }
             ("Note", "off") => {
                 counts[1] += 1;
-                assert!(monitor.held.contains(&(channel, byte(6))));
-                monitor.receive(&profile, &[0x80 | channel, byte(6), 0]);
-                assert!(!monitor.held.contains(&(channel, byte(6))));
+                assert!(monitor.held.contains(&(channel, byte(4))));
+                monitor.receive(&profile, &[0x80 | channel, byte(4), 0]);
+                assert!(!monitor.held.contains(&(channel, byte(4))));
             }
             ("Control", "change") => {
-                let v = byte(8);
+                let v = byte(6);
                 counts[match v {
                     1 => 2,
                     65 => 3,
                     0 => 4,
                     _ => panic!("{line}"),
                 }] += 1;
-                monitor.receive(&profile, &[0xb0 | channel, byte(6), v]);
+                monitor.receive(&profile, &[0xb0 | channel, byte(4), v]);
             }
             ("Pitch", "bend") => continue,
             _ => panic!("{line}"),

@@ -936,8 +936,9 @@ mod tests {
     fn history_escape_preserves_entries_and_reopens_at_new_sidebar_width() {
         let ctx = Context::default();
         let mut center = Center::default();
-        center.warning("A long device label ".repeat(20));
-        center.error("Disconnected");
+        let messages = ["A long device label ".repeat(20), "Disconnected".to_owned()];
+        center.warning(messages[0].clone());
+        center.error(messages[1].clone());
         center.toggle();
         for edge in [134., 36.] {
             center.sidebar_edge = edge;
@@ -958,7 +959,12 @@ mod tests {
                 center.show(ctx);
             });
             assert!(!center.open);
-            assert_eq!(center.history.len(), 2);
+            for message in &messages {
+                assert_eq!(
+                    center.history.iter().filter(|e| &e.text == message).count(),
+                    1
+                );
+            }
             center.toggle();
         }
     }

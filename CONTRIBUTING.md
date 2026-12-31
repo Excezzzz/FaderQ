@@ -2,7 +2,12 @@
 
 Use a current stable Rust toolchain, a C compiler, pkg-config, ALSA, libpulse, PipeWire and SPA development headers. The desktop session needs PipeWire, WirePlumber and pipewire-pulse. Install playerctl for media bindings and desktop-file-utils for packaging.
 
-On Arch Linux install RNNoise 0.2 or newer. On Ubuntu 24.04 build the pinned RNNoise model and library before starting Cargo. The [Linux workflow](.github/workflows/linux.yml) lists the dependencies and environment variables for both builds. The [release guide](docs/RELEASE.md) includes the shell commands.
+On Arch Linux install RNNoise 0.2 or newer. On Ubuntu 24.04 build the pinned RNNoise model and library before starting Cargo. The [Linux workflow](.github/workflows/linux.yml) lists the dependencies and environment variables for both builds. On Ubuntu run the following commands in the same shell before building.
+
+```sh
+scripts/prepare-rnnoise.sh
+export MSD_RNNOISE_PREFIX="$PWD/target/rnnoise-0.2-static"
+```
 
 ```sh
 cargo build --locked --release

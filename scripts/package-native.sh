@@ -12,7 +12,7 @@ arch)
     fi
     ;;
 deb)
-    : "${MSD_RNNOISE_PREFIX:?Run scripts/prepare-rnnoise.sh and export MSD_RNNOISE_PREFIX as described in docs/RELEASE.md}"
+    : "${MSD_RNNOISE_PREFIX:?Run scripts/prepare-rnnoise.sh and export MSD_RNNOISE_PREFIX as described in CONTRIBUTING.md}"
     ;;
 *) echo "Usage: $0 arch|deb" >&2; exit 2;;
 esac

@@ -43,7 +43,6 @@ pub struct Profile {
 pub fn recording() -> Vec<[u8; 3]> {
     include_str!("../fixtures/zoom-r8-faders.aseqdump")
         .lines()
-        .skip(2)
         .map(|line| {
             let (_, data) = line.split_once("Pitch bend").expect("Pitch bend");
             let (ch, value) = data.trim().split_once(", value ").unwrap();
