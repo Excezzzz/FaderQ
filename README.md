@@ -8,7 +8,7 @@ FaderQ was built for the **Zoom R8 on EndeavourOS Linux** with PipeWire. Control
 
 **[Windows x64](docs/WINDOWS.md)** · Native Core Audio mixer with per-app controls, MIDI and a system tray. EQ, effects and virtual devices currently require Linux.
 
-[Download FaderQ 1.0.9](https://github.com/Excezzzz/FaderQ/releases) · [Tested platforms and controller modes](docs/NOTES.md)
+[Download FaderQ 1.0.10](https://github.com/Excezzzz/FaderQ/releases) · [Tested platforms and controller modes](docs/NOTES.md)
 
 ## Screenshots
 

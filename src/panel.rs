@@ -520,7 +520,7 @@ fn sidebar(ctx: &Context, app: &mut App, s: f32, width: f32) {
                 );
             }
             let bell = item(ui, 13, bottom - 179.);
-            app.session.notices.handle_bell(&bell);
+            app.session.notices.handle_bell(&bell, r.right());
             let title = tr("Notifications", "Уведомления");
             paint(
                 &bell,

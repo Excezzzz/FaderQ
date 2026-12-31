@@ -83,9 +83,15 @@ fn card(kind: Kind, light: bool) -> (Frame, Ink) {
     let ink = kind.ink(light);
     let frame = Frame::new()
         .fill(ink.fill)
+        .shadow(epaint::Shadow {
+            offset: [0, 3],
+            blur: 14,
+            spread: 0,
+            color: Color32::from_black_alpha(if light { 26 } else { 105 }),
+        })
         .stroke(Stroke::new(1_f32, ink.edge))
-        .corner_radius(8)
-        .inner_margin(Margin::symmetric(11, 9));
+        .corner_radius(7)
+        .inner_margin(Margin::symmetric(13, 11));
     (frame, ink)
 }
 fn visibility(age: f32, duration: f32) -> f32 {
@@ -137,22 +143,27 @@ fn action(ui: &mut Ui, label: &str, s: f32, primary: bool) -> bool {
 
 fn update_card(ui: &mut Ui, version: &str, ink: Ink, busy: bool, remove: &mut bool) -> bool {
     let mut clicked = false;
-    ui.horizontal_wrapped(|ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(19., 34.), Sense::hover());
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 7.;
+        let (r, _) = ui.allocate_exact_size(vec2(16., 34.), Sense::hover());
         Kind::Update.symbol(ui.painter(), r.center(), theme::palette(ui.ctx()).accent);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 1.;
-            ui.label(
-                RichText::new(format!("FaderQ {version}"))
-                    .size(14.)
-                    .color(ink.text),
-            );
-            ui.label(
-                RichText::new(t("New version available", "Доступна новая версия"))
-                    .size(12.)
-                    .color(ink.icon),
-            );
-        });
+        ui.allocate_ui_with_layout(
+            vec2((ui.available_width() - 118.).max(70.), 34.),
+            Layout::top_down(Align::Min),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 1.;
+                ui.label(
+                    RichText::new(format!("FaderQ {version}"))
+                        .size(14.)
+                        .color(ink.text),
+                );
+                ui.label(
+                    RichText::new(t("New version available", "Доступна новая версия"))
+                        .size(12.)
+                        .color(ink.icon),
+                );
+            },
+        );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let (r, _) = ui.allocate_exact_size(vec2(16., 28.), Sense::hover());
             *remove = dismiss(ui, r.center(), ink);
@@ -168,25 +179,39 @@ fn update_card(ui: &mut Ui, version: &str, ink: Ink, busy: bool, remove: &mut bo
 
 fn message(ui: &mut Ui, entry: &Entry, ink: Ink, compact: bool) -> bool {
     let width = ui.available_width();
+    let indent = if compact { 34. } else { 26. };
     let mut job = text::LayoutJob::simple(
         entry.text.clone(),
         FontId::proportional(13.),
         ink.text,
-        width - 50.,
+        (width - indent - 24.).max(1.),
     );
     if compact {
         job.wrap.max_rows = 4;
     }
     let galley = ui.painter().layout_job(job);
     let (r, _) = ui.allocate_exact_size(vec2(width, galley.size().y.max(20.)), Sense::hover());
-    let c = r.left_center() + vec2(8., 0.);
-    entry.kind.symbol(ui.painter(), c, ink.icon);
+    let c = r.left_center() + vec2(if compact { 11. } else { 8. }, 0.);
+    let color = if entry.kind == Kind::Update {
+        theme::palette(ui.ctx()).accent
+    } else {
+        ink.icon
+    };
+    if compact {
+        ui.painter()
+            .circle_filled(c, 12., theme::blend(ink.fill, color, 0.11));
+    }
+    entry.kind.symbol(ui.painter(), c, color);
     ui.painter().galley(
-        r.left_center() + vec2(25., -galley.size().y * 0.5),
+        r.left_center() + vec2(indent, -galley.size().y * 0.5),
         galley,
         ink.text,
     );
-    dismiss(ui, r.right_center() - vec2(7., 0.), ink)
+    let mut close_ink = ink;
+    if !compact {
+        close_ink.icon = theme::palette(ui.ctx()).muted;
+    }
+    dismiss(ui, r.right_center() - vec2(7., 0.), close_ink)
 }
 
 fn dismiss(ui: &mut Ui, c: Pos2, ink: Ink) -> bool {
@@ -197,6 +222,13 @@ fn dismiss(ui: &mut Ui, c: Pos2, ink: Ink) -> bool {
             Sense::click(),
         )
         .on_hover_cursor(CursorIcon::PointingHand);
+    resp.widget_info(|| {
+        WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), t("Dismiss", "Убрать"))
+    });
+    if resp.hovered() || resp.has_focus() {
+        ui.painter()
+            .rect_filled(resp.rect, 4., ink.icon.gamma_multiply(0.13));
+    }
     let pen = Stroke::new(
         1.1_f32,
         if resp.hovered() {
@@ -238,6 +270,7 @@ pub struct Center {
     pending_update: bool,
     next_check: Option<Instant>,
     bell_rect: Option<Rect>,
+    sidebar_edge: f32,
     work: Option<Work>,
     pub restart: Option<updater::Installation>,
     release: Option<updater::Release>,
@@ -436,7 +469,8 @@ impl Center {
         self.active.clear();
         self.unread = false;
     }
-    pub fn handle_bell(&mut self, response: &Response) {
+    pub fn handle_bell(&mut self, response: &Response, edge: f32) {
+        self.sidebar_edge = edge;
         self.bell_rect = Some(response.interact_rect);
         if response.clicked() {
             self.toggle();
@@ -447,7 +481,6 @@ impl Center {
     }
     fn toggle(&mut self) {
         self.open = !self.open;
-
         self.unread = false;
         self.active.clear();
         self.prompt = None;
@@ -470,7 +503,7 @@ impl Center {
             theme::palette(ui.ctx()).fg,
         );
         self.badge(ui.painter(), r.center() + vec2(7., -7.), 1.);
-        self.handle_bell(&resp);
+        self.handle_bell(&resp, ui.ctx().screen_rect().left());
     }
     #[cfg(windows)]
     pub fn settings(&mut self, ui: &mut Ui) {
@@ -555,14 +588,23 @@ impl Center {
                 ));
             }
             let (frame, ink) = card(entry.kind, light);
-            let width = (ctx.screen_rect().width() - 60.).clamp(170., 300.);
+            let limit = (ctx.screen_rect().width() - 62.).clamp(170., 308.);
+            let width = (ctx
+                .fonts(|fonts| {
+                    fonts.layout_no_wrap(entry.text.clone(), FontId::proportional(13.), ink.text)
+                })
+                .size()
+                .x
+                .ceil()
+                + 60.)
+                .clamp(212_f32.min(limit), limit);
             let id = Id::new(("notice", at));
             let y = theme::transition(ctx, id.with("y"), bottom, 0.16);
             let response = Area::new(id)
                 .order(Order::Foreground)
                 .movable(false)
-                .default_size(vec2(width + 24., 40.))
-                .anchor(Align2::RIGHT_BOTTOM, vec2(-14. + (1. - fade) * 10., -y))
+                .default_size(vec2(width + 28., 44.))
+                .anchor(Align2::RIGHT_BOTTOM, vec2(-14. + (1. - fade) * 18., -y))
                 .fade_in(false)
                 .show(ctx, |ui| {
                     ui.set_opacity(fade);
@@ -573,7 +615,7 @@ impl Center {
                         }
                     });
                 });
-            bottom += response.response.rect.height() + 10.;
+            bottom += response.response.rect.height() + 8.;
         }
         if let Some(at) = closed {
             self.active.retain(|a| *a != at);
@@ -616,141 +658,182 @@ impl Center {
             .iter()
             .find(|e| e.kind == Kind::Update)
             .zip(self.release.as_ref());
-        let w = (ctx.screen_rect().width() - 64.).clamp(180., if history { 328. } else { 284. });
-        let h = (ctx.screen_rect().height() - 162.).clamp(90., 360.);
-        let panel = Area::new(Id::new(("notice-center", history)))
+        let screen = ctx.screen_rect();
+        let edge = self
+            .sidebar_edge
+            .clamp(screen.left(), screen.right().max(screen.left()));
+        let width = (screen.width() * 0.30)
+            .clamp(314., 382.)
+            .min(screen.right() - edge);
+        let visible = Rect::from_min_size(
+            pos2(edge, screen.top()),
+            vec2(width * reveal, screen.height()),
+        );
+        let body = Rect::from_min_size(
+            visible.right_top() - vec2(width, 0.),
+            vec2(width, screen.height()),
+        );
+        let area = Area::new(Id::new(("notice-center", history)))
             .order(Order::Foreground)
             .movable(false)
-            .fade_in(!history)
-            .interactable(!history || self.open)
-            .anchor(
-                Align2::RIGHT_BOTTOM,
-                vec2(-14., -14. + if history { 12. * (1. - reveal) } else { 0. }),
-            )
-            .show(ctx, |ui| {
-                if history {
-                    ui.set_opacity(reveal);
-                    if !self.open {
-                        ui.disable();
-                    }
-                }
-                if let Some((msg, act)) = &self.prompt {
-                    let (frame, ink) = card(
-                        if matches!(act, Action::Install) {
-                            Kind::Update
-                        } else {
-                            Kind::Warning
-                        },
-                        light,
-                    );
-                    frame.show(ui, |ui| {
-                        ui.set_width(w);
-                        ui.add(Label::new(RichText::new(msg).size(13.).color(ink.text)).wrap());
-                        ui.add_space(6.);
-                        ui.horizontal_wrapped(|ui| {
-                            let label = match act {
-                                Action::Install => t("Install", "Установить"),
-                                #[cfg(target_os = "linux")]
-                                Action::Delete(_) => t("Delete", "Удалить"),
-                                #[cfg(target_os = "linux")]
-                                Action::Purge => t("Delete and quit", "Удалить и выйти"),
-                            };
-                            yes = action(ui, label, 0.88, true);
-                            close |= action(ui, t("Cancel", "Отмена"), 0.88, false);
-                        });
+            .interactable(!history || self.open);
+        let area = if history {
+            area.fixed_pos(visible.min)
+                .constrain(false)
+                .fade_in(false)
+                .default_size(visible.size())
+        } else {
+            area.anchor(Align2::RIGHT_BOTTOM, vec2(-14., -14.))
+        };
+        area.show(ctx, |ui| {
+            if let Some((msg, act)) = &self.prompt {
+                let (frame, ink) = card(
+                    if matches!(act, Action::Install) {
+                        Kind::Update
+                    } else {
+                        Kind::Warning
+                    },
+                    light,
+                );
+                frame.show(ui, |ui| {
+                    ui.set_width((screen.width() - 64.).clamp(180., 284.));
+                    ui.add(Label::new(RichText::new(msg).size(13.).color(ink.text)).wrap());
+                    ui.add_space(6.);
+                    ui.horizontal_wrapped(|ui| {
+                        let label = match act {
+                            Action::Install => t("Install", "Установить"),
+                            #[cfg(target_os = "linux")]
+                            Action::Delete(_) => t("Delete", "Удалить"),
+                            #[cfg(target_os = "linux")]
+                            Action::Purge => t("Delete and quit", "Удалить и выйти"),
+                        };
+                        yes = action(ui, label, 0.88, true);
+                        close |= action(ui, t("Cancel", "Отмена"), 0.88, false);
                     });
-                    return;
-                }
-                ui.set_width(w + 24.);
-                ui.spacing_mut().item_spacing = vec2(8., 10.);
-                Frame::new()
-                    .fill(pal.bg)
-                    .inner_margin(Margin::symmetric(8, 1))
-                    .show(ui, |ui| {
-                        ui.set_width(w + 8.);
-                        ui.horizontal(|ui| {
-                            ui.set_height(24.);
-                            ui.label(
-                                RichText::new(t("Notifications", "Уведомления"))
-                                    .size(12.5)
-                                    .color(pal.fg),
-                            );
-                            if !self.history.is_empty() {
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    let label = t("Clear all", "Очистить все");
-                                    let galley = ui.painter().layout_no_wrap(
-                                        label.to_owned(),
-                                        FontId::proportional(12.),
-                                        pal.muted,
-                                    );
-                                    let (r, hit) = ui.allocate_exact_size(
-                                        vec2(galley.size().x + 8., 24.),
-                                        Sense::click(),
-                                    );
-                                    let hit = hit.on_hover_cursor(CursorIcon::PointingHand);
-                                    hit.widget_info(|| {
-                                        WidgetInfo::labeled(WidgetType::Button, true, label)
-                                    });
-                                    let hover = theme::motion(
-                                        ui.ctx(),
-                                        hit.id,
-                                        hit.hovered() || hit.has_focus(),
-                                        0.1,
-                                    );
-                                    ui.painter().galley_with_override_text_color(
-                                        r.center() - galley.size() * 0.5,
-                                        galley,
-                                        theme::blend(pal.muted, pal.accent, hover),
-                                    );
-                                    clear = hit.clicked();
-                                });
-                            }
-                        });
-                    });
-                if let Some((entry, r)) = update {
-                    let (frame, ink) = card(Kind::Update, light);
-                    frame.show(ui, |ui| {
-                        ui.set_width(w);
+                });
+                return;
+            }
+            ui.set_min_size(visible.size());
+            ui.set_clip_rect(visible);
+            if !self.open {
+                ui.disable();
+            }
+            let p = ui.painter().clone();
+            p.rect_filled(body, 0., pal.bg);
+            let rule = Stroke::new(1_f32, pal.line);
+            p.vline(body.right() - 0.5, body.y_range(), rule);
+            let inset = 16.;
+            let head = body.with_max_y(body.top() + 50.).shrink2(vec2(inset, 0.));
+            p.text(
+                head.left_center(),
+                Align2::LEFT_CENTER,
+                t("Notifications", "Уведомления"),
+                FontId::proportional(16.),
+                pal.fg,
+            );
+            p.hline(body.x_range(), head.bottom(), rule);
+            let cross = head.right_center() - vec2(8., 0.);
+            let hit = ui
+                .interact(
+                    Rect::from_center_size(cross, Vec2::splat(30.)),
+                    ui.id().with("close-history"),
+                    Sense::click(),
+                )
+                .on_hover_cursor(CursorIcon::PointingHand);
+            let name = t("Close notifications", "Закрыть уведомления");
+            hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), name));
+            let pen = Stroke::new(
+                1.3_f32,
+                if hit.hovered() || hit.has_focus() {
+                    pal.fg
+                } else {
+                    pal.muted
+                },
+            );
+            for v in [vec2(4.5, 4.5), vec2(4.5, -4.5)] {
+                p.line_segment([cross - v, cross + v], pen);
+            }
+            close |= hit.clicked();
+            if !self.history.is_empty() {
+                let name = t("Clear all", "Очистить все");
+                let text = p.layout_no_wrap(name.into(), FontId::proportional(12.), pal.muted);
+                let center = cross - vec2(30. + text.size().x / 2., 0.);
+                let hit = ui
+                    .interact(
+                        Rect::from_center_size(center, vec2(text.size().x + 12., 30.)),
+                        ui.id().with("clear-history"),
+                        Sense::click(),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), name));
+                p.galley_with_override_text_color(
+                    center - text.size() * 0.5,
+                    text,
+                    if hit.hovered() || hit.has_focus() {
+                        pal.accent
+                    } else {
+                        pal.muted
+                    },
+                );
+                clear = hit.clicked();
+            }
+            let list = body.with_min_y(head.bottom() + 1.).shrink2(vec2(inset, 0.));
+            if self.history.is_empty() {
+                let c = list.center() - vec2(0., 18.);
+                crate::icons::draw(&p, c, crate::icons::Icon::Bell, 1., pal.muted);
+                p.text(
+                    c + vec2(0., 28.),
+                    Align2::CENTER_CENTER,
+                    t("No notifications", "Нет уведомлений"),
+                    FontId::proportional(13.),
+                    pal.muted,
+                );
+                return;
+            }
+            let mut child = ui.new_child(UiBuilder::new().max_rect(list));
+            child.set_clip_rect(visible.intersect(body.with_min_y(head.bottom() + 1.)));
+            child.spacing_mut().item_spacing.y = 0.;
+            ScrollArea::vertical()
+                .id_salt("notice-list")
+                .auto_shrink([false, false])
+                .show(&mut child, |ui| {
+                    if let Some((entry, r)) = update {
+                        let ink = Kind::Update.ink(light);
                         let mut remove = false;
+                        ui.add_space(12.);
                         install =
                             update_card(ui, &r.version, ink, self.work.is_some(), &mut remove);
                         if remove {
                             removed = Some(entry.at);
                         }
-                    });
-                }
-                let mut entries = self
-                    .history
-                    .iter()
-                    .filter(|e| e.kind != Kind::Update)
-                    .peekable();
-                if entries.peek().is_none() {
-                    if update.is_none() {
-                        card(Kind::Info, light).0.show(ui, |ui| {
-                            ui.set_width(w);
-                            ui.weak(t("No notifications", "Нет уведомлений"));
+                        ui.add_space(12.);
+                        ui.painter()
+                            .hline(ui.max_rect().x_range(), ui.cursor().top(), rule);
+                    }
+                    for entry in self.history.iter().filter(|e| e.kind != Kind::Update) {
+                        ui.push_id(entry.at, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.add_space(13.);
+                            let mut ink = entry.kind.ink(light);
+                            ink.text = pal.fg;
+                            if message(ui, entry, ink, false) {
+                                removed = Some(entry.at);
+                            }
+                            ui.add_space(13.);
+                            ui.painter()
+                                .hline(ui.max_rect().x_range(), ui.cursor().top(), rule);
                         });
                     }
-                } else {
-                    ScrollArea::vertical().max_height(h).show(ui, |ui| {
-                        for e in entries {
-                            let (frame, ink) = card(e.kind, light);
-                            frame.show(ui, |ui| {
-                                ui.set_width(w);
-                                if message(ui, e, ink, false) {
-                                    removed = Some(e.at);
-                                }
-                            });
-                        }
-                    });
-                }
-            });
+                });
+        });
         if self.open
             && ctx.input(|i| {
-                i.events.iter().any(|e|matches!(e,
-                Event::PointerButton{pressed:true,pos,..} if !panel.response.rect.contains(*pos)
-                    && !bell.is_some_and(|r|r.contains(*pos))
-            ))
+                i.events.iter().any(|e| {
+                    matches!(e,
+                        Event::PointerButton{pressed:true,pos,..} if !visible.contains(*pos)
+                            && !bell.is_some_and(|r|r.contains(*pos))
+                    )
+                })
             })
         {
             close = true;
@@ -819,7 +902,10 @@ mod tests {
     }
     #[test]
     fn history_dismisses_on_outside_press_even_without_a_click_target() {
-        let mut c = Center::default();
+        let mut c = Center {
+            sidebar_edge: 130.,
+            ..Default::default()
+        };
         c.toggle();
         let ctx = Context::default();
         let mut frame = |at: Option<Pos2>| {
@@ -843,8 +929,38 @@ mod tests {
         };
         assert!(frame(None));
         assert!(frame(Some(pos2(20., 462.))));
-        assert!(frame(Some(pos2(650., 570.))));
-        assert!(!frame(Some(pos2(410., 230.))));
+        assert!(frame(Some(pos2(220., 570.))));
+        assert!(!frame(Some(pos2(610., 230.))));
+    }
+    #[test]
+    fn history_escape_preserves_entries_and_reopens_at_new_sidebar_width() {
+        let ctx = Context::default();
+        let mut center = Center::default();
+        center.warning("A long device label ".repeat(20));
+        center.error("Disconnected");
+        center.toggle();
+        for edge in [134., 36.] {
+            center.sidebar_edge = edge;
+            let _ = ctx.run(RawInput::default(), |ctx| {
+                center.show(ctx);
+            });
+            let input = RawInput {
+                events: vec![Event::Key {
+                    key: Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }],
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                center.show(ctx);
+            });
+            assert!(!center.open);
+            assert_eq!(center.history.len(), 2);
+            center.toggle();
+        }
     }
     #[test]
     fn history_is_bounded_and_status_changes_do_not_hide_errors() {

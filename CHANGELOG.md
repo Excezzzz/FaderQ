@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.10
+
+- Open the bell to slide notification history over the workspace. On Linux the panel follows the sidebar, even when collapsed. Faders and graphs stay in place.
+- Close history with the header ×, the bell, Escape or a click outside. Dismiss individual entries or clear the whole list.
+- Temporary notices now fit their text and fade out after five seconds. Warnings use amber, errors use red. Dismissing a temporary notice keeps it in history.
+
 ## 1.0.9
 
 - Linux **Inputs / Outputs** (F7) puts apps in columns and devices in rows. Send each app to one or more outputs, with a separate processing profile for each device. Route a microphone to each recording app independently.

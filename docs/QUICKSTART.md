@@ -126,7 +126,7 @@ For speech, choose **Microphone → Voice focus**. Test a sentence with a few se
 
 Choose **Settings → General → Language** to switch between English and Russian. On Windows, open **Settings → Language**. The language follows your system on first run. Your choice applies to every profile.
 
-The bell opens recent notifications. Errors, confirmations and updates appear over the bottom right corner of the window. Escape cancels a pending confirmation. Closing the window keeps the current session history when background mode is enabled. Quitting discards it.
+The bell slides notification history over the workspace from the left. Click outside the panel, press Escape, click the bell again or use the header × to close it. The × beside a message removes just that entry. **Clear all** empties the history. Individual notices appear in the bottom right for five seconds. Dismissing a temporary notice keeps its history entry. Escape cancels a pending confirmation. Closing the window keeps the current session history when background mode is enabled. Quitting discards it.
 
 On startup, FaderQ requests the latest stable release metadata from GitHub using system curl. This sends a standard HTTPS request with the installed version, without profiles, MIDI data or audio. The offline demo skips this check. You can also check manually in Settings. A newer stable version adds an indicator on the bell. Confirm **Download and install** to fetch a package. FaderQ verifies the file size and SHA-256 against GitHub release metadata before opening it.
 
