@@ -710,6 +710,7 @@ pub fn bank(ui: &mut Ui, r: Rect, app: &mut App, s: f32) {
     let width = layout.width;
     let s = s.min(width / 112.).min(r.height() / 155.);
     layout.outline(ui, app, eq::FADER_SLOTS, s);
+    let r = r.shrink2(vec2(0., 11. * s));
     let eq = if mic { &mut app.mic } else { &mut app.eq };
     let direct = ui.input(|v| v.pointer.primary_down());
     for (slot, x, clip) in layout.columns(ui.clip_rect()) {

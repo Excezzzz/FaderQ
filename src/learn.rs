@@ -461,11 +461,11 @@ impl Learn {
         });
         let col = |ui: &mut Ui, width: f32, text: String, ink: egui::Color32| {
             ui.allocate_ui_with_layout(
-                egui::vec2(width * s, 28. * s),
+                egui::vec2(width * s, 34. * s),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.set_min_width(width * s);
-                    ui.add_space(7. * s);
+                    ui.add_space(12. * s);
                     ui.add(
                         egui::Label::new(egui::RichText::new(text).color(ink))
                             .selectable(false)
@@ -476,7 +476,7 @@ impl Learn {
         };
         let w = ((ui.available_width() / s - 150.) / 690.).clamp(0.65, 1.);
         ui.spacing_mut().item_spacing.y = 2. * s;
-        ui.spacing_mut().interact_size.y = 28. * s;
+        ui.spacing_mut().interact_size.y = 34. * s;
         ui.horizontal(|ui| {
             col(ui, 132. * w, t("Target", "Канал").into(), pal.muted);
             col(ui, 185. * w, t("Action", "Действие").into(), pal.muted);
@@ -492,7 +492,7 @@ impl Learn {
             ui.separator();
             ui.push_id(key_name(key), |ui| {
                 let active = self.control == control && (!control.channel() || self.slot == slot);
-                let height = if custom.is_some() { 32. } else { 28. };
+                let height = 34.;
                 let rect = egui::Rect::from_min_size(
                     ui.cursor().min,
                     egui::vec2(640. * w + 27., height) * s,

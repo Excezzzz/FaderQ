@@ -407,7 +407,15 @@ fn mixer(
         if let Some(ch) = channel {
             right -= width;
             let rect = Rect::from_min_size(pos2(right, area.top()), vec2(width, height));
-            strip(ui, rect, ch, title, audio, c, controller);
+            strip(
+                ui,
+                rect.shrink2(vec2(8., 10.)),
+                ch,
+                title,
+                audio,
+                c,
+                controller,
+            );
             if mapped {
                 crate::theme::strip_outline(ui.painter(), rect, 1., c.accent);
             }
@@ -435,7 +443,8 @@ fn mixer(
                 controller.bound(Some(i))
             });
             for i in 0..count {
-                let rect = Rect::from_min_size(row.min + vec2(i as f32 * w, 0.), vec2(w, height));
+                let rect = Rect::from_min_size(row.min + vec2(i as f32 * w, 0.), vec2(w, height))
+                    .shrink2(vec2(7., 10.));
                 if !ui.is_rect_visible(rect) {
                     continue;
                 }

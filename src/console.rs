@@ -764,6 +764,8 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
     // Keep room for the readouts, reset buttons and scale inside each strip.
     let s = s.min(step / 116.).min(r.height() / 460.);
     layout.outline(ui, app, n, s);
+    // Keep the content inset stable across MIDI reconnects.
+    let r = r.shrink2(vec2(0., 9. * s));
     let m = &mut app.mix;
     for (i, x, clip) in layout.columns(ui.clip_rect()) {
         ui.set_clip_rect(clip);
@@ -825,7 +827,7 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
             }
         }
         let at = |y| pos2(x, r.top() + y * s);
-        let row = |y| Rect::from_center_size(pos2(x, y), vec2(step - 14. * s, 34. * s));
+        let row = |y| Rect::from_center_size(pos2(x, y), vec2(step - 26. * s, 34. * s));
         let color = crate::theme::blend(pal.fg, pal.accent, highlight);
         let title = if master {
             tr("MASTER", "МАСТЕР").into()
@@ -845,7 +847,7 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
             },
         );
         if !master {
-            let center = at(24.) - vec2(step / 2. - 16. * s, 0.);
+            let center = at(24.) - vec2(step / 2. - 20. * s, 0.);
             let pin = ui
                 .interact(
                     Rect::from_center_size(center, vec2(24., 28.) * s),
@@ -874,7 +876,7 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
         }
         if !master || m.can_reset(i) {
             let hit =
-                Rect::from_center_size(at(24.) + vec2(step / 2. - 16. * s, 0.), vec2(26., 30.) * s);
+                Rect::from_center_size(at(24.) + vec2(step / 2. - 20. * s, 0.), vec2(26., 30.) * s);
             let options = ui
                 .interact(hit, Id::new(("menu", i)), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);
