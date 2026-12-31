@@ -3,14 +3,32 @@ by Maltronic
 
 FaderQ is a native desktop mixer for Linux and Windows. Control app volume, balance and mute with the mouse or a MIDI controller. Linux also supports playback EQ, microphone processing, effects and routing to multiple outputs.
 
-## Install
-
 [Download the latest release](https://github.com/Excezzzz/FaderQ/releases/latest) for x86-64.
+
+[![Mix eight apps with a separate master fader](docs/images/mixer.png)](docs/images/mixer.png)
+
+## Install
 
 - **Linux** requires PipeWire, WirePlumber and pipewire-pulse. Use the Arch package on EndeavourOS or Arch Linux, the DEB on Ubuntu 24.04 or the RPM on Fedora or openSUSE Tumbleweed. Open the package with your system installer. The Linux tarball includes a standalone executable.
 - **Windows** uses Core Audio for app sessions and default audio devices. Run the per-user setup executable or extract the portable ZIP. Windows Setup and the RPM are unsigned.
 
 On Linux, FaderQ EQ initially becomes the temporary system output. Apps that follow the default output play through it. The EQ starts flat. Microphone processing is opt-in. Use `faderq --no-midi` to skip controller detection or `faderq --demo` to explore the interface without opening audio or MIDI devices.
+
+## Screenshots
+
+FaderQ 1.0.12 on Linux with a Zoom R8 and sample audio streams. Select any image to open it at full size.
+
+| Equalizer | Compressor |
+| --- | --- |
+| [![Shape playback with the Vocals preset and a live spectrum](docs/images/equalizer.png)](docs/images/equalizer.png) | [![Adjust compressor threshold, ratio and timing](docs/images/effects.png)](docs/images/effects.png) |
+
+| Inputs / Outputs | Microphone |
+| --- | --- |
+| [![Route apps to speakers, headphones or both](docs/images/io.png)](docs/images/io.png) | [![Set up microphone EQ and monitor the processed signal](docs/images/microphone.png)](docs/images/microphone.png) |
+
+| MIDI Learn | Settings in Russian |
+| --- | --- |
+| [![Review Zoom R8 fader assignments in MIDI Learn](docs/images/midi.png)](docs/images/midi.png) | [![Choose a language, theme and meter style](docs/images/settings-ru.png)](docs/images/settings-ru.png) |
 
 ## Mixer
 
