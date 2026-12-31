@@ -243,6 +243,11 @@ pub struct MicRoute {
     next: Instant,
 }
 impl MicRoute {
+    pub fn follow_input(&mut self, input: &str) {
+        self.input = input.to_owned();
+        self.next = Instant::now();
+    }
+
     // Only the permission-bearing Input path prepares a route. Preview never does.
     pub fn prepare(source: &str) -> Result<Self, String> {
         let previous = pulse::default_source()?;
@@ -320,12 +325,34 @@ impl Drop for MicRoute {
 
 // A Pulse move to the *current* default tells pipewire-pulse to follow future
 // defaults (-1). Pin those streams in place before switching to dry playback.
-fn pin(streams: &[u64], sink: u64) -> Result<(), String> {
-    unsafe extern "C" {
-        fn msd_pin(streams: *const u64, count: usize, sink: u64) -> i32;
+unsafe extern "C" {
+    fn msd_pin(streams: *const u64, count: usize, sink: u64, input: *const std::ffi::c_char)
+    -> i32;
+}
+pub fn pin_input(name: &str) -> Result<(), String> {
+    let input = std::ffi::CString::new(name).map_err(|e| e.to_string())?;
+    let (serial, _) = pulse::mic_stream()?;
+    // The stream serial and exact source name are borrowed for this call only.
+    if unsafe { msd_pin(&serial, 1, 0, input.as_ptr()) } < 0 {
+        return Err(t(
+            "Cannot switch microphone",
+            "Не удалось переключить микрофон",
+        )
+        .into());
     }
+    wait_for_device(|| {
+        let (current, index) = pulse::mic_stream()?;
+        Ok(current == serial
+            && pulse::indexed_sources()?
+                .iter()
+                .any(|(id, key, _)| *id == index && key == name))
+    })
+}
+fn pin(streams: &[u64], sink: u64) -> Result<(), String> {
     // Synchronous. The C helper borrows the serials only for this call.
-    if !streams.is_empty() && unsafe { msd_pin(streams.as_ptr(), streams.len(), sink) } < 0 {
+    if !streams.is_empty()
+        && unsafe { msd_pin(streams.as_ptr(), streams.len(), sink, std::ptr::null()) } < 0
+    {
         return Err(t(
             "Cannot keep EQ streams connected",
             "Не удалось сохранить подключения потоков эквалайзера",

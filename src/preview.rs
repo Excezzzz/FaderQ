@@ -1,35 +1,38 @@
-// Fixed-length, memory-only preview. Recording ends before playback starts.
-use crate::i18n::t;
-use crate::pulse::Client;
+// Live monitoring. Only the current Pulse fragment is held by the client.
+use crate::{
+    eq::Settings,
+    i18n::t,
+    output::{MicChannel, Output},
+    pulse::{self, Client},
+};
 use libpulse_binding::{
     def::BufferAttr,
     mainloop::standard::IterateResult,
-    operation::{Operation, State as OpState},
     sample::{Format, Spec},
     stream::{FlagSet, PeekResult, SeekMode, State, Stream},
 };
-use std::time::{Duration, Instant};
-const BYTES: usize = 48000 * 2 * 2 * 4;
-struct Job {
-    drain: Option<Operation<dyn FnMut(bool)>>,
-    stream: Stream,
-    client: Client,
-    data: Vec<u8>,
-    playback: bool,
-    offset: usize,
-    started: Instant,
+use std::{
+    ffi::c_void,
+    ptr::NonNull,
+    sync::mpsc::{self, Sender, TryRecvError},
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+unsafe extern "C" {
+    fn fq_duck_open() -> *mut c_void;
+    fn fq_duck_tick(handle: *mut c_void, step: f32) -> bool;
+    fn fq_duck_close(handle: *mut c_void);
 }
-impl Drop for Job {
+struct Duck(NonNull<c_void>);
+impl Drop for Duck {
     fn drop(&mut self) {
-        if let Some(op) = &mut self.drain
-            && op.get_state() == OpState::Running
-        {
-            op.cancel();
-        }
-        let _ = self.stream.disconnect();
+        // Created, driven and destroyed exclusively on the monitor worker.
+        unsafe { fq_duck_close(self.0.as_ptr()) };
     }
 }
-fn stream(c: &mut Client, source: Option<&str>) -> Result<Stream, String> {
+
+fn stream(c: &mut Client, name: &str, record: bool) -> Result<Stream, String> {
     let spec = Spec {
         format: Format::S16le,
         rate: 48000,
@@ -37,114 +40,162 @@ fn stream(c: &mut Client, source: Option<&str>) -> Result<Stream, String> {
     };
     let mut st = Stream::new(&mut c.ctx, "Microphone preview", &spec, None).ok_or(t(
         "Preview stream unavailable",
-        "Поток проверки микрофона недоступен",
+        "Поток прослушивания недоступен",
     ))?;
+    // 192 bytes/ms. Bound server queues, including after a worker stall.
     let attr = BufferAttr {
-        maxlength: 192000,
-        tlength: 38400,
-        prebuf: u32::MAX,
-        minreq: 4800,
-        fragsize: 4800,
+        maxlength: 192 * 80,
+        tlength: 192 * 24,
+        prebuf: 192 * 12,
+        minreq: 192 * 4,
+        fragsize: 192 * 5,
     };
-    match source {
-        Some(name) => st.connect_record(Some(name), Some(&attr), FlagSet::DONT_MOVE),
-        None => st.connect_playback(None, Some(&attr), FlagSet::empty(), None, None),
+    let flags = FlagSet::DONT_MOVE | FlagSet::ADJUST_LATENCY;
+    if record {
+        st.connect_record(Some(name), Some(&attr), flags)
+    } else {
+        st.connect_playback(Some(name), Some(&attr), flags, None, None)
     }
     .map_err(|e| format!("{e}"))?;
     Ok(st)
 }
-impl Job {
-    fn poll(&mut self) -> Result<bool, String> {
-        if self.started.elapsed() > Duration::from_secs(8) {
-            return Err(t(
-                "Audio preview timed out",
-                "Время проверки микрофона истекло",
-            )
-            .into());
-        }
+
+fn monitor(source: &str, sink: &str, stop: mpsc::Receiver<()>) -> Result<(), String> {
+    // Drop the Pulse connection before restoring other streams, even on errors.
+    let duck = Duck(NonNull::new(unsafe { fq_duck_open() }).ok_or("PipeWire unavailable")?);
+    let mut client = Client::new("FaderQ Preview")?;
+    let mut input = stream(&mut client, source, true)?;
+    let mut output = stream(&mut client, sink, false)?;
+    let mut last_audio = Instant::now();
+    let mut fade = Instant::now();
+    let mut samples = 0usize;
+    let mut loud = 0usize;
+    let mut scratch = [0u8; 192 * 80];
+    while matches!(stop.try_recv(), Err(TryRecvError::Empty)) {
         for _ in 0..32 {
-            match self.client.main.iterate(false) {
+            match client.main.iterate(false) {
                 IterateResult::Success(0) => break,
                 IterateResult::Success(_) => (),
-                _ => {
-                    return Err(t(
-                        "Preview disconnected",
-                        "Соединение прервано при проверке микрофона",
-                    )
-                    .into());
-                }
+                _ => return Err("Pulse disconnected".into()),
             }
         }
-        match self.stream.get_state() {
-            State::Ready => (),
-            State::Terminated | State::Failed => {
-                return Err(t(
-                    "Preview stream failed",
-                    "Ошибка аудиопотока при проверке микрофона",
-                )
-                .into());
-            }
-            _ => return Ok(false),
-        }
-        if let Some(drain) = &self.drain {
-            return match drain.get_state() {
-                OpState::Done => Ok(true),
-                OpState::Running => Ok(false),
-                _ => Err(t("Playback interrupted", "Воспроизведение прервано").into()),
-            };
-        }
-        if self.playback {
-            let size = self
-                .stream
-                .writable_size()
-                .unwrap_or(0)
-                .min(BYTES - self.offset);
-            if size > 0 {
-                self.stream
-                    .write_copy(
-                        &self.data[self.offset..self.offset + size],
-                        0,
-                        SeekMode::Relative,
-                    )
-                    .map_err(|e| format!("{e}"))?;
-                self.offset += size;
-            }
-            if self.offset == BYTES {
-                self.drain = Some(self.stream.drain(None));
-            }
+        let step = if fade.elapsed() >= Duration::from_millis(4) {
+            fade = Instant::now();
+            1. / 32.
         } else {
-            while self.data.len() < BYTES && self.stream.readable_size().unwrap_or(0) > 0 {
-                let left = BYTES - self.data.len();
-                match self.stream.peek().map_err(|e| format!("{e}"))? {
+            0.
+        };
+        if !unsafe { fq_duck_tick(duck.0.as_ptr(), step) } {
+            return Err("PipeWire disconnected".into());
+        }
+        if last_audio.elapsed() > Duration::from_secs(2) {
+            return Err(t("No microphone signal", "Нет данных от микрофона").into());
+        }
+        for (stream, device) in [(&input, source), (&output, sink)] {
+            if matches!(stream.get_state(), State::Failed | State::Terminated)
+                || stream.get_state() == State::Ready
+                    && stream.get_device_name().as_deref() != Some(device)
+            {
+                return Err(t("Monitor disconnected", "Устройство прослушивания отключено").into());
+            }
+        }
+        if input.get_state() == State::Ready && output.get_state() == State::Ready {
+            while input.readable_size().unwrap_or(0) > 0 {
+                match input.peek().map_err(|e| format!("{e}"))? {
                     PeekResult::Empty => break,
-                    PeekResult::Hole(n) => self.data.resize(self.data.len() + n.min(left), 0),
+                    PeekResult::Hole(_) => (),
                     PeekResult::Data(buf) => {
-                        self.data.extend_from_slice(&buf[..buf.len().min(left)])
+                        // Fade in at low gain (-18 dB), independent of restored Pulse levels.
+                        let n = buf.len().min(scratch.len());
+                        for (dst, sample) in scratch[..n]
+                            .as_chunks_mut::<2>()
+                            .0
+                            .iter_mut()
+                            .zip(buf[..n].as_chunks::<2>().0)
+                        {
+                            let gain = samples.min(9600) as f32 / 9600. * 0.125;
+                            // Cut monitoring if the processed mic stays near clipping
+                            // (e.g. loudspeaker feedback). Leave the call path alone.
+                            let value = i16::from_le_bytes(*sample);
+                            if value.unsigned_abs() > 24576 {
+                                loud += 3;
+                            } else {
+                                loud = loud.saturating_sub(1);
+                            }
+                            if loud > 24000 {
+                                return Err(t(
+                                    "Monitor stopped: loud signal. Use headphones.",
+                                    "Слишком громкий сигнал. Используйте наушники.",
+                                )
+                                .into());
+                            }
+                            *dst = ((value as f32 * gain) as i16).to_le_bytes();
+                            samples = samples.saturating_add(1);
+                        }
+                        output
+                            .write_copy(&scratch[..n], 0, SeekMode::Relative)
+                            .map_err(|e| format!("{e}"))?;
+                        last_audio = Instant::now();
                     }
                 }
-                self.stream.discard().map_err(|e| format!("{e}"))?;
-            }
-            if self.data.len() == BYTES {
-                self.stream.disconnect().map_err(|e| format!("{e}"))?;
-                self.stream = stream(&mut self.client, None)?;
-                self.playback = true;
-                self.started = Instant::now();
+                input.discard().map_err(|e| format!("{e}"))?;
             }
         }
-        Ok(false)
+        thread::sleep(Duration::from_millis(1));
+    }
+    Ok(())
+}
+
+struct Job {
+    stop: Sender<()>,
+    worker: JoinHandle<Result<(), String>>,
+    input: String,
+    devices: (String, u32, u64),
+    next: Instant,
+}
+impl Job {
+    fn finish(self) -> Result<(), String> {
+        let _ = self.stop.send(());
+        self.worker.join().map_err(|_| "Monitor worker stopped")?
     }
 }
+
+fn devices(input: &str, sink: &str) -> Result<(String, u32, u64), String> {
+    let missing = t("Audio device unavailable", "Аудиоустройство недоступно");
+    let source = pulse::indexed_sources()?
+        .into_iter()
+        .find(|(_, key, _)| key == input && !pulse::processor_node(key))
+        .ok_or(missing)?;
+    let output = pulse::sinks()?
+        .into_iter()
+        .find(|s| {
+            s.key == sink
+                && !pulse::processor_node(sink)
+                && sink != "auto_null"
+                && !sink.ends_with(".monitor")
+        })
+        .ok_or(missing)?;
+    Ok((pulse::default_sink()?, source.0, output.serial))
+}
+
 #[derive(Default)]
 pub struct Preview {
     job: Option<Job>,
-    temporary: Option<crate::output::Output>,
+    restoring: Option<JoinHandle<Result<(), String>>>,
+    temporary: Option<Output>,
+    sink: String,
+}
+impl Drop for Preview {
+    fn drop(&mut self) {
+        self.finish();
+    }
 }
 impl Preview {
     pub fn label(&self) -> &'static str {
-        match &self.job {
-            None => t("Test · 4 s", "Проверка · 4 с"),
-            Some(job) if job.playback => t("Stop playback", "Остановить воспроизведение"),
-            Some(_) => t("Stop recording", "Остановить запись"),
+        if self.active() {
+            t("Stop", "Остановить")
+        } else {
+            t("Listen", "Слушать")
         }
     }
     pub fn source(&self) -> Option<&str> {
@@ -154,44 +205,97 @@ impl Preview {
         self.job.is_some()
     }
     pub fn stop(&mut self) {
-        self.job = None;
+        if let Some(job) = self.job.take() {
+            // The release ramp runs on the worker, never on the UI thread.
+            let _ = job.stop.send(());
+            self.restoring = Some(job.worker);
+        }
         self.temporary = None;
     }
-    pub fn temporary(
-        &mut self,
-        source: &str,
-        settings: &crate::eq::Settings,
-        channel: crate::output::MicChannel,
-    ) -> Result<(), String> {
-        let out = crate::output::Output::microphone(settings, source, channel)?;
-        self.start(out.mic_name())?;
-        self.temporary = Some(out);
-        Ok(())
-    }
-    pub fn start(&mut self, source: &str) -> Result<(), String> {
+    pub fn finish(&mut self) {
         self.stop();
-        let mut client = Client::new("FaderQ Preview")?;
-        let stream = stream(&mut client, Some(source))?;
+        if let Some(worker) = self.restoring.take() {
+            let _ = worker.join();
+        }
+    }
+    pub fn start(
+        &mut self,
+        input: &str,
+        settings: &Settings,
+        channel: MicChannel,
+        live: Option<&Output>,
+        eq: Option<&Output>,
+    ) -> Result<(), String> {
+        self.finish();
+        let default = pulse::default_sink()?;
+        let sink = eq
+            .filter(|o| o.node_name() == default)
+            .and_then(|o| o.routes.as_ref())
+            .map_or(default.as_str(), |routes| routes.original())
+            .to_owned();
+        let devices = devices(input, &sink)?;
+        let temporary = if live.is_none() {
+            Some(Output::microphone(settings, input, channel)?)
+        } else {
+            None
+        };
+        let source = live.or(temporary.as_ref()).unwrap().mic_name().to_owned();
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while !pulse::recording_devices()?
+            .iter()
+            .any(|(key, _)| *key == source)
+        {
+            if Instant::now() >= deadline {
+                return Err(t("Microphone unavailable", "Микрофон недоступен").into());
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let (stop, rx) = mpsc::channel();
+        self.sink.clone_from(&sink);
+        let worker = thread::Builder::new()
+            .name("mic-monitor".into())
+            .spawn(move || monitor(&source, &sink, rx))
+            .map_err(|e| format!("{e}"))?;
+        self.temporary = temporary;
         self.job = Some(Job {
-            client,
-            stream,
-            drain: None,
-            data: Vec::with_capacity(BYTES),
-            playback: false,
-            offset: 0,
-            started: Instant::now(),
+            stop,
+            worker,
+            input: input.into(),
+            devices,
+            next: Instant::now(),
         });
         Ok(())
     }
-    pub fn poll(&mut self) -> Result<(), String> {
-        let Some(job) = self.job.as_mut() else {
+    pub fn poll(
+        &mut self,
+        input: &str,
+        settings: &Settings,
+        channel: MicChannel,
+    ) -> Result<(), String> {
+        let Some(job) = &mut self.job else {
             return Ok(());
         };
-        let result = job.poll();
-        if job.playback {
+        if job.worker.is_finished() {
+            let result = self.job.take().unwrap().finish();
             self.temporary = None;
+            return result;
         }
-        if !matches!(result, Ok(false)) {
+        let result = (|| {
+            if job.input != input || settings.muted {
+                return Ok(false);
+            }
+            if Instant::now() >= job.next {
+                job.next = Instant::now() + Duration::from_millis(150);
+                if devices(input, &self.sink)? != job.devices {
+                    return Ok(false);
+                }
+            }
+            if let Some(out) = &mut self.temporary {
+                out.update_channel(settings, channel)?;
+            }
+            Ok(true)
+        })();
+        if !matches!(result, Ok(true)) {
             self.stop();
         }
         result.map(|_| ())

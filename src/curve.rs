@@ -709,24 +709,13 @@ pub fn bank(ui: &mut Ui, r: Rect, app: &mut App, s: f32) {
     );
     let width = layout.width;
     let s = s.min(width / 112.).min(r.height() / 155.);
+    layout.outline(ui, app, eq::FADER_SLOTS, s);
+    let eq = if mic { &mut app.mic } else { &mut app.eq };
     let direct = ui.input(|v| v.pointer.primary_down());
     for (slot, x, clip) in layout.columns(ui.clip_rect()) {
         ui.set_clip_rect(clip);
         let p = ui.painter().clone();
         let master = slot == order.len();
-        if let crate::Source::Device(Some(live)) = &app.source
-            && (master || slot < eq::FADER_SLOTS)
-            && app
-                .transport
-                .midi
-                .fader_bound(&live.name, &app.profile, (!master).then_some(slot))
-        {
-            crate::console::midi_zone(
-                ui,
-                Rect::from_center_size(pos2(x, r.center().y), vec2(width, r.height())),
-                s,
-            );
-        }
         let i = if master {
             count
         } else if let Some(i) = order[slot] {
@@ -785,29 +774,6 @@ pub fn bank(ui: &mut Ui, r: Rect, app: &mut App, s: f32) {
                     app.state.held.contains(&(0, k)) || app.state.flashes.contains_key(&(0, k))
                 })
             });
-        let strip = Rect::from_min_max(
-            pos2(x - width / 2. + 3. * s, r.top()),
-            pos2(x + width / 2. - 3. * s, r.bottom()),
-        );
-        let focus = crate::theme::motion(ui.ctx(), id.with(("band-focus", i)), sel, 0.14);
-        if focus > 0. || lit {
-            p.rect_filled(
-                strip,
-                7. * s,
-                if lit {
-                    pal.line
-                } else {
-                    crate::theme::blend(pal.bg, pal.surface, focus)
-                },
-            );
-        }
-        if master {
-            p.vline(
-                strip.left(),
-                strip.y_range().shrink(8. * s),
-                Stroke::new(1_f32, pal.line),
-            );
-        }
         let name = band.map_or_else(
             || {
                 if mic {
@@ -829,7 +795,13 @@ pub fn bank(ui: &mut Ui, r: Rect, app: &mut App, s: f32) {
             Align2::CENTER_CENTER,
             &name,
             FontId::proportional(16. * s),
-            if sel { c } else { pal.fg },
+            if lit {
+                pal.accent
+            } else if sel {
+                c
+            } else {
+                pal.fg
+            },
         );
         if !master {
             let resp = ui

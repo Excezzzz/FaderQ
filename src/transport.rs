@@ -4,7 +4,7 @@ use crate::{
     notices::post,
     theme,
 };
-use eframe::egui::{self, Button, FontId, RichText, TextEdit, Ui, vec2};
+use eframe::egui::{self, FontId, RichText, TextEdit, Ui, vec2};
 use serde::{Deserialize, Serialize};
 use std::{
     process::{Child, Command, Stdio},
@@ -667,7 +667,9 @@ impl Controller {
                         // A failed command triggers a refresh. Don't repeat its notice.
                         let notice = match &result {
                             Err(message) => Some((message.clone(), true)),
-                            Ok(players) if selected(players, name).is_none() => {
+                            Ok(players)
+                                if !name.is_empty() && selected(players, name).is_none() =>
+                            {
                                 Some((unavailable(name), false))
                             }
                             _ => None,
@@ -736,7 +738,7 @@ impl Controller {
     }
 
     fn player_picker(&mut self, ui: &mut Ui, saved: &mut String, s: f32) {
-        ui.label(RichText::new(t("Media player", "Плеер")).strong());
+        ui.label(t("Media player", "Плеер"));
         let players = self
             .players
             .as_ref()
@@ -784,7 +786,7 @@ impl Controller {
             t("Refresh", "Обновить")
         };
         if ui
-            .add_enabled(!self.refreshing, Button::new(title))
+            .add_enabled(!self.refreshing, theme::action(title, s))
             .clicked()
         {
             self.error = None;
@@ -807,22 +809,19 @@ impl Controller {
             ui.ctx().request_repaint_after(Duration::from_millis(75));
         }
         let learning = self.learning();
-        ui.spacing_mut().item_spacing = vec2(10., 8.) * s;
+        ui.spacing_mut().item_spacing = vec2(9., 4.) * s;
         ui.spacing_mut().interact_size.y = 30. * s;
         ui.style_mut().override_font_id = Some(FontId::proportional(14. * s));
         ui.visuals_mut().override_text_color = Some(pal.fg);
         ui.horizontal(|ui| {
             self.player_picker(ui, &mut bindings.player, s);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.scope(|ui| {
                 let title = if learning {
                     t("Cancel learn", "Отменить")
                 } else {
                     t("Learn button", "Обучить кнопку")
                 };
-                if ui
-                    .add(Button::new(title).min_size(vec2(120., 32.) * s))
-                    .clicked()
-                {
+                if ui.add(theme::action(title, s)).clicked() {
                     self.learn_until =
                         (!learning).then(|| Instant::now() + Duration::from_secs(15));
                     self.learned = None;
@@ -841,7 +840,10 @@ impl Controller {
         } else {
             ui.colored_label(
                 pal.muted,
-                t("Bindings override mode shortcuts and work in the background. Channels start at 0.", "Назначения имеют приоритет над сочетаниями клавиш режима и работают в фоне. Нумерация каналов с 0."),
+                t(
+                    "These actions also work in the background. MIDI channels are numbered 1–16.",
+                    "Действия работают и в фоне. Каналы MIDI пронумерованы от 1 до 16.",
+                ),
             );
         }
         let mut remove = None;
@@ -889,7 +891,7 @@ impl Controller {
                     RichText::new(format!(
                         "{} {}   ·   {} {}",
                         t("Ch", "Кан."),
-                        key.0,
+                        key.0 + 1,
                         t("Note", "Нота"),
                         key.1
                     ))
@@ -930,24 +932,24 @@ impl Controller {
                         }
                     });
             });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.scope(|ui| {
                 if let Some((_, default)) = factory {
                     if ui
                         .add_enabled(
                             binding.action != default.action,
-                            Button::new(t("Reset", "Сбросить")),
+                            theme::action(t("Reset", "Сбросить"), s),
                         )
                         .clicked()
                     {
                         binding.action = default.action.clone();
                         self.draft = None;
                     }
-                } else if ui.button(t("Remove", "Удалить")).clicked() {
+                } else if ui.add(theme::action(t("Remove", "Удалить"), s)).clicked() {
                     remove = true;
                     self.draft = None;
                 }
                 if let Action::Command(text) = &binding.action {
-                    if ui.button(t("Edit", "Изменить")).clicked() {
+                    if ui.add(theme::action(t("Edit", "Изменить"), s)).clicked() {
                         self.draft = Some((key, text.clone()));
                         focus_command = true;
                     }
@@ -964,7 +966,7 @@ impl Controller {
             );
             let mut close = false;
             ui.horizontal(|ui| {
-                let width = ui.available_width() - 150. * s - 2. * ui.spacing().item_spacing.x;
+                let width = ui.available_width() - 210. * s - 2. * ui.spacing().item_spacing.x;
                 let response = crate::panel::text_field(
                     ui,
                     width,
@@ -979,17 +981,14 @@ impl Controller {
                 if ui
                     .add_enabled(
                         !text.trim().is_empty(),
-                        Button::new(t("Save", "Сохранить")).min_size(vec2(70., 34.) * s),
+                        theme::action(t("Save", "Сохранить"), s),
                     )
                     .clicked()
                 {
                     binding.action = Action::Command(std::mem::take(text));
                     close = true;
                 }
-                if ui
-                    .add(Button::new(t("Cancel", "Отмена")).min_size(vec2(80., 34.) * s))
-                    .clicked()
-                {
+                if ui.add(theme::action(t("Cancel", "Отмена"), s)).clicked() {
                     close = true;
                 }
             });

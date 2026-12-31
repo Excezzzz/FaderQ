@@ -742,14 +742,53 @@ impl Mixer {
         if !self.live {
             return;
         }
-        if let Err(e) = self.apply(i, action, existing) {
+        if let Err(e) = Self::apply(
+            &mut self.changes,
+            &self.strips[i],
+            i + 1 == self.strips.len(),
+            action,
+            existing,
+        ) {
             self.error = e;
             self.refresh = None;
         }
     }
-    fn apply(&mut self, i: usize, action: Change<'_>, existing: &[String]) -> Result<(), String> {
-        let master = i + 1 == self.strips.len();
-        let c = &self.strips[i];
+    pub fn output_level(&mut self, key: &str, value: f32) {
+        if !value.is_finite() || pulse::processor_node(key) {
+            return;
+        }
+        let Some(sink) = self.sinks.iter_mut().find(|c| c.key == key) else {
+            return;
+        };
+        let value = value.clamp(0., 1.);
+        if self.live
+            && let Err(e) = Self::apply(
+                &mut self.changes,
+                sink,
+                true,
+                Change::Mix(Some(value), None),
+                &[],
+            )
+        {
+            self.error = e;
+            self.refresh = None;
+            return;
+        }
+        sink.level = value;
+        if let Some(master) = self.strips.last_mut().filter(|ch| ch.key == key) {
+            master.level = value;
+            master.pending = None;
+            master.picked = false;
+        }
+        self.invalidate_read();
+    }
+    fn apply(
+        changes: &mut BTreeMap<(bool, u64, String), Undo>,
+        c: &Channel,
+        master: bool,
+        action: Change<'_>,
+        existing: &[String],
+    ) -> Result<(), String> {
         let endpoints = if master {
             pulse::sinks()?
         } else {
@@ -776,7 +815,7 @@ impl Mixer {
                 continue;
             }
             let key = (master, row.serial, row.key.clone());
-            let undo = self.changes.entry(key).or_default();
+            let undo = changes.entry(key).or_default();
             let target = Some((id.as_str(), master, row.channels));
             match action {
                 Change::Mix(level, pan) => {

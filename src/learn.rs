@@ -99,11 +99,7 @@ fn label(slot: Option<usize>) -> String {
 fn key_name(key: Key) -> String {
     let ch = t("Ch", "Кан.");
     match key {
-        Key::Bend(c) => format!(
-            "{} · {ch} {}",
-            t("Pitch bend", "Изменение высоты тона"),
-            c + 1
-        ),
+        Key::Bend(c) => format!("Pitch bend · {ch} {}", c + 1),
         Key::Cc(c, n) => format!("CC {n} · {ch} {}", c + 1),
         Key::Note(c, n) => format!("{} {n} · {ch} {}", t("Note", "Нота"), c + 1),
     }
@@ -189,7 +185,6 @@ impl Learn {
         self.held.clear();
         self.blocked = None;
     }
-    #[cfg(target_os = "linux")]
     pub fn fader_bound(
         &self,
         port: &str,
@@ -298,16 +293,26 @@ impl Learn {
             Control::Previous => Action::Media("REW"),
         })
     }
-    pub fn ui(&mut self, ui: &mut Ui, count: usize, port: Option<&str>) {
+    pub fn ui(
+        &mut self,
+        ui: &mut Ui,
+        count: usize,
+        port: Option<&str>,
+        profile: &crate::midi::Profile,
+        s: f32,
+    ) {
         self.load();
-        ui.spacing_mut().interact_size.y = 30.;
-        ui.spacing_mut().item_spacing.y = 9.;
+        ui.spacing_mut().interact_size.y = 32. * s;
+        ui.spacing_mut().item_spacing = egui::vec2(9., 6.) * s;
+        let select = |ui: &mut Ui, key, width| {
+            let r = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(width, 32.) * s);
+            crate::theme::dropdown(ui, key, r, s)
+        };
         let old = self.config.port.clone();
         let mut refresh = false;
         ui.horizontal_wrapped(|ui| {
             ui.label(t("MIDI input", "MIDI-вход"));
-            egui::ComboBox::from_id_salt("midi-source")
-                .width(240.)
+            select(ui, "midi-source", 300.)
                 .selected_text(self.port().unwrap_or(t("Automatic", "Автоматически")))
                 .show_ui(ui, |ui| {
                     ui.selectable_value(
@@ -319,7 +324,9 @@ impl Learn {
                         ui.selectable_value(&mut self.config.port, Some(name.clone()), name);
                     }
                 });
-            refresh = ui.button(t("Refresh", "Обновить")).clicked();
+            refresh = ui
+                .add(crate::theme::action(t("Refresh", "Обновить"), s))
+                .clicked();
         });
         if refresh || !ui.data(|d| d.get_temp::<bool>("midi-listed".into()).unwrap_or_default()) {
             ui.data_mut(|d| d.insert_temp("midi-listed".into(), true));
@@ -348,8 +355,9 @@ impl Learn {
             return;
         };
         let device = crate::input::stable(port);
-        ui.weak(device);
-        ui.add_space(6.);
+        let pal = crate::theme::palette(ui.ctx());
+        ui.label(egui::RichText::new(device).color(pal.accent));
+        ui.add_space(4. * s);
         ui.separator();
         if self.slot.is_some_and(|i| i >= count) {
             self.slot = None;
@@ -357,18 +365,19 @@ impl Learn {
         self.expire();
         let armed = self.armed.is_some();
         ui.horizontal_wrapped(|ui| {
+            ui.label(t("Action", "Действие"));
             ui.add_enabled_ui(!armed, |ui| {
                 use Control::*;
-                egui::ComboBox::from_id_salt("learn-control")
+                select(ui, "learn-control", 196.)
                     .selected_text(self.control.label())
-                    .width(158.)
                     .show_ui(ui, |ui| {
                         for c in [Fader, Pan, Encoder, Mute, Play, Stop, Previous, Next] {
                             ui.selectable_value(&mut self.control, c, c.label());
                         }
                     });
                 if self.control.channel() {
-                    egui::ComboBox::from_id_salt("learn-slot")
+                    ui.label(t("Target", "Канал"));
+                    select(ui, "learn-slot", 155.)
                         .selected_text(label(self.slot))
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut self.slot, None, t("Master", "Мастер"));
@@ -379,11 +388,14 @@ impl Learn {
                 }
             });
             if ui
-                .button(if armed {
-                    t("Cancel", "Отмена")
-                } else {
-                    t("Learn", "Обучить")
-                })
+                .add(crate::theme::action(
+                    if armed {
+                        t("Cancel", "Отмена")
+                    } else {
+                        t("Learn", "Обучить")
+                    },
+                    s,
+                ))
                 .clicked()
             {
                 self.armed = if armed {
@@ -405,12 +417,33 @@ impl Learn {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         } else {
             ui.weak(t(
-                "Learn replaces the mapping for that control and target.",
-                "Обучение заменит прежние назначения для этого регулятора и выбранной функции.",
+                "Select a row, then choose Learn to replace its mapping.",
+                "Выберите строку и нажмите «Обучить», чтобы заменить назначение.",
             ));
         }
-        ui.add_space(8.);
+        ui.add_space(8. * s);
         let mut remove = None;
+        let mut selection = None;
+        let mut rows = Vec::new();
+        // A learned hardware key overrides its built-in action on this device only.
+        for (i, (key, _)) in profile.controls.iter().enumerate() {
+            if self
+                .config
+                .mappings
+                .iter()
+                .any(|m| m.device == device && m.key == *key)
+            {
+                continue;
+            }
+            let slot = if profile.extra.master == Some(i) {
+                None
+            } else if cfg!(windows) && profile.extra.master.is_some_and(|master| i > master) {
+                Some(i - 1)
+            } else {
+                Some(i)
+            };
+            rows.push((*key, Control::Fader, slot, None));
+        }
         for (i, m) in self
             .config
             .mappings
@@ -418,17 +451,119 @@ impl Learn {
             .enumerate()
             .filter(|(_, m)| m.device == device)
         {
+            rows.push((m.key, m.control, m.slot, Some(i)));
+        }
+        if rows.is_empty() {
+            return;
+        }
+        rows.sort_by_key(|(_, control, slot, _)| {
+            (*control != Control::Fader, slot.unwrap_or(usize::MAX))
+        });
+        let col = |ui: &mut Ui, width: f32, text: String, ink: egui::Color32| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(width * s, 28. * s),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_width(width * s);
+                    ui.add_space(7. * s);
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(text).color(ink))
+                            .selectable(false)
+                            .truncate(),
+                    );
+                },
+            );
+        };
+        let w = ((ui.available_width() / s - 150.) / 690.).clamp(0.65, 1.);
+        ui.spacing_mut().item_spacing.y = 2. * s;
+        ui.spacing_mut().interact_size.y = 28. * s;
+        ui.horizontal(|ui| {
+            col(ui, 132. * w, t("Target", "Канал").into(), pal.muted);
+            col(ui, 185. * w, t("Action", "Действие").into(), pal.muted);
+            col(
+                ui,
+                198. * w,
+                t("MIDI message", "Сообщение MIDI").into(),
+                pal.muted,
+            );
+            col(ui, 125. * w, t("Mapping", "Назначение").into(), pal.muted);
+        });
+        for (key, control, slot, custom) in rows {
             ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                ui.monospace(key_name(m.key));
-                ui.label(m.control.label());
-                if m.control.channel() {
-                    ui.weak(label(m.slot));
+            ui.push_id(key_name(key), |ui| {
+                let active = self.control == control && (!control.channel() || self.slot == slot);
+                let height = if custom.is_some() { 32. } else { 28. };
+                let rect = egui::Rect::from_min_size(
+                    ui.cursor().min,
+                    egui::vec2(640. * w + 27., height) * s,
+                );
+                let can_select = !armed && slot.is_none_or(|i| i < count);
+                let response = ui.interact(
+                    rect,
+                    ui.id().with("mapping"),
+                    if can_select {
+                        egui::Sense::click()
+                    } else {
+                        egui::Sense::hover()
+                    },
+                );
+                if can_select && response.clicked() {
+                    selection = Some((control, slot));
                 }
-                if ui.small_button(t("Remove", "Удалить")).clicked() {
-                    remove = Some(i);
+                if active || response.has_focus() {
+                    ui.painter().rect_stroke(
+                        rect,
+                        4. * s,
+                        egui::Stroke::new(1_f32, pal.accent),
+                        egui::StrokeKind::Inside,
+                    );
+                } else if response.hovered() && can_select {
+                    ui.painter().rect_filled(rect, 4. * s, pal.surface);
                 }
+                if can_select {
+                    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                }
+                ui.horizontal(|ui| {
+                    col(
+                        ui,
+                        132. * w,
+                        if control.channel() {
+                            label(slot)
+                        } else {
+                            String::from("—")
+                        },
+                        pal.fg,
+                    );
+                    col(ui, 185. * w, control.label().into(), pal.fg);
+                    col(ui, 198. * w, key_name(key), pal.muted);
+                    col(
+                        ui,
+                        125. * w,
+                        if custom.is_some() {
+                            t("Custom", "Вручную")
+                        } else {
+                            t("Built-in", "Встроено")
+                        }
+                        .into(),
+                        if custom.is_some() {
+                            pal.accent
+                        } else {
+                            pal.muted
+                        },
+                    );
+                    if let Some(index) = custom
+                        && ui
+                            .add_enabled(!armed, crate::theme::action(t("Remove", "Удалить"), s))
+                            .clicked()
+                    {
+                        remove = Some(index);
+                    }
+                });
             });
+        }
+        if let Some((control, slot)) = selection {
+            self.control = control;
+            self.slot = slot;
         }
         if let Some(i) = remove {
             self.config.mappings.remove(i);

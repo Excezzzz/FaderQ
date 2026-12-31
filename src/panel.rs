@@ -1016,8 +1016,8 @@ fn settings_match(query: &str) -> Option<usize> {
         return None;
     }
     let keywords = [
-        "general language english russian updates check github notifications язык русский английский обновления проверить уведомления appearance accent color colour rgb theme dark light layout standard compact level meters display segmented continuous peak hold startup run in background launch at login tray midi control fine adjustment reduce motion animation speed preview общие внешний вид оформление акцентный цвет акцента тема темная светлая интерфейс стандартный компактный индикаторы уровня шкала сегменты непрерывная удержание пиков запуск автозапуск входе систему фоновый режим трей управление по midi точная настройка анимация скорость движения просмотр",
-        "audio playback output processing default eq input restore microphone mic device routing mono stereo left right звук аудио воспроизведение выход обработка звука на выходе по умолчанию эквалайзер вход восстанавливать восстановление микрофон устройство маршрутизация моно стерео левый правый каналы",
+        "general density close to tray плотность сворачивать language english russian updates check github notifications язык русский английский обновления проверить уведомления appearance accent color colour rgb theme dark light layout standard compact level meters display segmented continuous peak hold startup run in background launch at login tray midi control fine adjustment reduce motion animation speed preview общие внешний вид оформление акцентный цвет акцента тема темная светлая интерфейс стандартный компактный индикаторы уровня шкала сегменты непрерывная удержание пиков запуск автозапуск входе систему удержание пика без анимации фоновый режим трей управление по midi точная настройка анимация скорость движения просмотр",
+        "audio playback output processing default eq input restore source channels microphone mic device routing источник mono stereo left right звук аудио воспроизведение выход обработка звука на выходе по умолчанию эквалайзер вход восстанавливать восстановление микрофон устройство маршрутизация моно стерео левый правый каналы",
         "profiles saved create new duplicate rename delete load профили сохраненные создать новый копия копию переименовать удалить загрузить локальные данные",
         "bindings media player transport midi learn button system shell command play pause stop previous next reset привязки плеер проигрыватель транспорт кнопки система команда оболочки воспроизвести пауза стоп предыдущий следующий сброс",
         "diagnostics midi monitor event log journal controller диагностика монитор журнал событий контроллер",
@@ -1062,14 +1062,7 @@ fn settings_search(ui: &mut Ui, bar: Rect, app: &mut App, s: f32) {
     let target =
         Rect::from_center_size(rect.left_center() - vec2(102., 0.) * s, vec2(180., 34.) * s);
     if let Some(tab) = settings_match(&query) {
-        if crate::console::button(
-            ui,
-            target,
-            &format!("{}  →", tr(TABS[tab].0, TABS[tab].1)),
-            false,
-            s,
-        )
-        .clicked()
+        if crate::console::button(ui, target, tr(TABS[tab].0, TABS[tab].1), false, s).clicked()
             || (response.lost_focus() && ui.input(|i| i.key_pressed(K::Enter)))
         {
             open_settings(app, tab);
@@ -1234,10 +1227,7 @@ fn profile_editor(ui: &mut Ui, app: &mut App, s: f32) {
         ] {
             let enabled = !name.is_empty() && !app.session.profiles.contains(&name);
             if ui
-                .add_enabled(
-                    enabled,
-                    Button::new(RichText::new(caption).size(14. * s)).min_size(vec2(98., 32.) * s),
-                )
+                .add_enabled(enabled, crate::theme::action(caption, s))
                 .clicked()
             {
                 match app.edit_profile(action, &name) {
@@ -1250,25 +1240,49 @@ fn profile_editor(ui: &mut Ui, app: &mut App, s: f32) {
 }
 fn mic_channels(ui: &mut Ui, app: &mut App, s: f32) {
     use crate::output::MicChannel;
-    ui.add_space(12. * s);
+
+    let modes = [
+        (MicChannel::Stereo, tr("Stereo", "Стерео")),
+        (MicChannel::Left, tr("Mono from left", "Моно из левого")),
+        (MicChannel::Right, tr("Mono from right", "Моно из правого")),
+    ];
     ui.horizontal_wrapped(|ui| {
-        ui.label(tr("FaderQ Mic channels", "Каналы FaderQ Mic"));
+        ui.spacing_mut().item_spacing.x = 12. * s;
+        ui.label(tr("Source", "Источник"));
+        let rect = Rect::from_min_size(ui.cursor().min, vec2(320., 32.) * s);
+        if let Err(e) = crate::console::input_picker(
+            ui,
+            rect,
+            s,
+            &mut app.mix,
+            app.mic_output.as_mut(),
+            &mut app.session,
+        ) {
+            app.error = e;
+        }
+        ui.label(tr("Channels", "Каналы"));
         ui.add_enabled_ui(!app.session.preview.active(), |ui| {
-            for (channel, label) in [
-                (MicChannel::Stereo, tr("Stereo", "Стерео")),
-                (MicChannel::Left, tr("Mono L → L + R", "Моно L → L + R")),
-                (MicChannel::Right, tr("Mono R → L + R", "Моно R → L + R")),
-            ] {
-                if ui
-                    .selectable_value(&mut app.session.mic_channel, channel, label)
-                    .changed()
-                {
-                    app.session.meters = Default::default();
-                }
-            }
+            let rect = Rect::from_min_size(ui.cursor().min, vec2(190., 32.) * s);
+            let name = match app.session.mic_channel {
+                MicChannel::Stereo => modes[0].1,
+                MicChannel::Left => modes[1].1,
+                MicChannel::Right => modes[2].1,
+            };
+            crate::theme::dropdown(ui, "mic-mode", rect, s)
+                .selected_text(name)
+                .show_ui(ui, |ui| {
+                    for (channel, label) in modes {
+                        if ui
+                            .selectable_value(&mut app.session.mic_channel, channel, label)
+                            .changed()
+                        {
+                            app.session.meters = Default::default();
+                        }
+                    }
+                });
         });
     });
-    ui.weak(tr("For a mono microphone, choose Mono L. For a two-input interface, choose the side with your mic.", "Для мономикрофона выберите «Моно L». Если у аудиоинтерфейса два входа, выберите тот, к которому подключён микрофон."));
+    ui.add_space(6. * s);
 }
 
 fn settings(ui: &mut Ui, app: &mut App, s: f32) {
@@ -1283,8 +1297,8 @@ fn settings(ui: &mut Ui, app: &mut App, s: f32) {
         app.session.settings_open = false;
         app.reset_pickup();
     }
-    let margin = ((ui.available_width() - 1020. * s) * 0.5).max(0.);
-    let r = ui.available_rect_before_wrap().shrink2(vec2(margin, 0.));
+    let mut r = ui.available_rect_before_wrap();
+    r.max.x = r.right().min(r.left() + 944. * s);
     ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
         ui.style_mut().override_font_id = Some(FontId::proportional(14. * s));
         let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56. * s), Sense::hover());
@@ -1297,9 +1311,8 @@ fn settings(ui: &mut Ui, app: &mut App, s: f32) {
             pal.fg,
         );
         settings_search(ui, bar, app, s);
-        let (tabs, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46. * s), Sense::hover());
-        p.hline(tabs.x_range(), tabs.bottom(), Stroke::new(s, pal.line));
-        let pitch = (tabs.width() / TABS.len() as f32).min(140. * s);
+        let (tabs, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36. * s), Sense::hover());
+        let pitch = (tabs.width() / TABS.len() as f32).min(130. * s);
         for (i, (en, ru)) in TABS.into_iter().enumerate() {
             let title = tr(en, ru);
             let rect = Rect::from_min_size(
@@ -1328,12 +1341,11 @@ fn settings(ui: &mut Ui, app: &mut App, s: f32) {
             0.17,
         );
         let x = tabs.left() + pitch * offset;
-        p.hline(
-            x..=x + pitch,
-            tabs.bottom(),
-            Stroke::new(1.5_f32, pal.accent),
-        );
-        ui.add_space(13. * s);
+        let selected = Rect::from_min_size(pos2(x, tabs.top()), vec2(pitch, tabs.height()));
+        p.rect_stroke(selected.shrink(s), 6. * s, Stroke::new(1_f32, pal.accent), StrokeKind::Inside);
+        ui.add_space(8.*s);
+        ui.spacing_mut().item_spacing=vec2(8.,3.)*s;
+        ui.spacing_mut().interact_size.y = 30.*s;
         crate::theme::reveal(ui, Id::new("settings-page"), app.session.settings_tab);
         if app.session.settings_tab == 4 {
             diagnostics(ui, app, s);
@@ -1374,7 +1386,7 @@ fn settings(ui: &mut Ui, app: &mut App, s: f32) {
                         if toggle(
                             ui,
                             s,
-                            tr("Output processing", "Обработка звука на выходе"),
+                            tr("Route system audio through EQ", "Пропускать системный звук через EQ"),
                             tr("Make FaderQ EQ the default output while processing.", "Пока обработка включена, использовать FaderQ EQ как выход по умолчанию."),
                             &mut app.session.prefs.auto_eq,
                         ) {
@@ -1382,10 +1394,11 @@ fn settings(ui: &mut Ui, app: &mut App, s: f32) {
                             app.session.next_audio = std::time::Instant::now();
                         }
                         section(ui, s, tr("Microphone", "Микрофон"));
+                        mic_channels(ui,app,s);
                         toggle(
                             ui,
                             s,
-                            tr("Restore input", "Восстанавливать вход"),
+                            tr("Restore microphone on startup", "Включать микрофон при запуске"),
                             tr("Resume a previously enabled microphone on launch or profile change.", "При запуске или смене профиля снова включать микрофон, если он был включён."),
                             &mut app.session.prefs.restore_mic,
                         );
@@ -1396,50 +1409,37 @@ fn settings(ui: &mut Ui, app: &mut App, s: f32) {
                             tr("Use FaderQ Mic as the system input while Input is on.", "Пока вход включён, использовать FaderQ Mic как системный микрофон."),
                             &mut app.session.prefs.default_mic,
                         );
-                        mic_channels(ui, app, s);
-                        let locked = app.mic_output.is_some() || app.session.preview.active();
-                        ui.add_space(12. * s);
-                        ui.add_enabled_ui(!locked, |ui| {
-                            let name = app
-                                .mix
-                                .inputs
-                                .iter()
-                                .find(|(k, _)| *k == app.mix.input)
-                                .map_or(tr("Select microphone", "Выберите микрофон"), |v| v.1.as_str());
-                            let rect = Rect::from_min_size(ui.cursor().min, vec2(400., 36.) * s);
-                            crate::theme::dropdown(ui, "settings_input", rect, s)
-                                .selected_text(name)
-                                .show_ui(ui, |ui| {
-                                    for (id, label) in &app.mix.inputs {
-                                        ui.selectable_value(&mut app.mix.input, id.clone(), label);
-                                    }
-                                });
-                        });
-                        if locked {
-                            ui.add_space(10. * s);
-                            ui.weak(tr("Stop preview and turn off Input to change the source.", "Чтобы сменить источник, остановите прослушивание и отключите вход."));
-                        }
                     }
                     2 => {
-                        ui.add_space(20. * s);
-                        ui.spacing_mut().item_spacing.y = 12. * s;
+                        ui.spacing_mut().item_spacing.y = 5. * s;
                         ui.spacing_mut().interact_size.y = 34. * s;
                         profiles(ui, app, s);
                         if !demo{
                             ui.add_space(20.*s);
                             ui.separator();
-                            if ui.button(tr("Clear local data…", "Удалить локальные данные…")).clicked(){
+                            if ui.add(crate::theme::action(tr("Clear local data…", "Удалить локальные данные…"),s)).clicked(){
                                 app.session.notices.confirm(tr("Delete all profiles, MIDI mappings and login settings? This cannot be undone.", "Удалить все профили, привязки MIDI и настройки автозапуска? Это действие необратимо.").into(),crate::notices::Action::Purge);
                             }
                         }
                     }
                     5=>{
-                        if demo || app.session.no_midi || !app.session.prefs.midi {ui.weak(tr("Enable MIDI control in General to edit mappings.", "Чтобы изменить назначения, включите управление по MIDI в разделе «Общие»."));return;}
+                        section(ui,s,tr("Controller", "Контроллер"));
+                        if demo || app.session.no_midi {
+                            ui.weak(tr("MIDI is unavailable in this session.", "В этом сеансе MIDI недоступен."));
+                            return;
+                        }
+                        if !app.session.prefs.midi {
+                            if ui.add(crate::theme::action(tr("Enable MIDI control","Включить MIDI"),s)).clicked(){
+                                app.session.prefs.midi=true;
+                                app.next=std::time::Instant::now();
+                            }
+                            return;
+                        }
                         let port=if let Source::Device(Some(l))=&app.source{Some(l.name.as_str())}else{None};
-                        app.transport.midi.ui(ui,app.mix.strips.len()-1,port);
+                        app.transport.midi.ui(ui,app.mix.strips.len()-1,port,&app.profile,s);
                     }
                     _ => {
-                        ui.add_space(15. * s);
+                        section(ui,s,tr("Media controls", "Управление плеером"));
                         app.transport.ui(ui, &mut app.session.prefs.bindings, s);
                     }
                 }

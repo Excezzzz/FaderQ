@@ -30,6 +30,7 @@ pub fn internal(name: &str) -> bool {
 struct Plan {
     sends: Sends,
     outputs: BTreeMap<String, Settings>,
+    existing: BTreeMap<String, String>,
     inputs: BTreeMap<String, String>,
     inspect: bool,
 }
@@ -129,8 +130,7 @@ impl App {
             return;
         }
         let config = &self.mix.state.matrix;
-        let inspect =
-            self.mode == crate::Mode::Io && !self.session.unfocused && !self.session.settings_open;
+        let inspect = self.mode == crate::Mode::Io && !self.session.settings_open;
         if !inspect
             && config.inputs.is_empty()
             && config.sends.is_empty()
@@ -153,14 +153,17 @@ impl App {
                 .map_or(key.as_str(), |c| c.endpoint_key());
             plan.sends.insert(actual.to_owned(), outputs.clone());
             for output in outputs {
-                if plan.outputs.contains_key(output) || pulse::processor_node(output) {
+                if plan.outputs.contains_key(output)
+                    || plan.existing.contains_key(output)
+                    || pulse::processor_node(output)
+                {
                     continue;
                 }
                 let settings = match config.profiles.get(output) {
-                    Some(name) if name.is_empty() => Settings {
-                        bypass: true,
-                        ..self.eq.flat()
-                    },
+                    Some(name) if name.is_empty() => {
+                        plan.existing.insert(output.clone(), output.clone());
+                        continue;
+                    }
                     Some(name) if name != &self.session.active => {
                         if !self.session.matrix.saved.contains_key(name) {
                             match self.output_profile(name) {
@@ -178,6 +181,12 @@ impl App {
                         self.session.matrix.saved[name].clone()
                     }
                     _ => {
+                        if let Some(eq) = self.output.as_ref()
+                            && eq.routes.as_ref().is_some_and(|r| r.original() == output)
+                        {
+                            plan.existing.insert(output.clone(), eq.node_name().into());
+                            continue;
+                        }
                         let mut s = self.eq.settings.clone();
                         if !self.session.prefs.auto_eq {
                             s.bypass = true;
@@ -225,11 +234,17 @@ impl Graph {
             };
             let mut names = vec![];
             for key in outputs {
-                let Some(settings) = plan.outputs.get(key) else {
-                    continue;
-                };
                 let Some(device) = present(key) else {
                     failure = Some(format!("{} · {key}", t("Output offline", "Выход отключён")));
+                    continue;
+                };
+                if let Some(target) = plan.existing.get(key) {
+                    if present(target).is_some() {
+                        names.push(target.clone());
+                    }
+                    continue;
+                }
+                let Some(settings) = plan.outputs.get(key) else {
                     continue;
                 };
                 if !used.contains(key) {

@@ -451,7 +451,13 @@ impl App {
         let now = Instant::now();
         let mut packets = Vec::new();
         if self.session.preview.active() {
-            if let Err(e) = self.session.preview.poll() {
+            if self.mode != Mode::Mic || self.session.settings_open || self.session.quit {
+                self.session.preview.stop();
+            } else if let Err(e) = self.session.preview.poll(
+                &self.mix.input,
+                &self.mic.settings,
+                self.session.mic_channel,
+            ) {
                 self.error = e;
             }
             ctx.request_repaint_after(Duration::from_millis(40));
@@ -534,8 +540,9 @@ impl App {
         for data in packets {
             self.receive(&data);
         }
-        let inputs =
-            self.mic_view() || (self.session.settings_open && self.session.settings_tab == 1);
+        let inputs = self.mic_view()
+            || self.mode == Mode::Io
+            || (self.session.settings_open && self.session.settings_tab == 1);
         if matches!(self.source, Source::Device(_)) {
             self.mix.tick(inputs);
             ctx.request_repaint_after(Duration::from_millis(60));
@@ -647,6 +654,7 @@ impl App {
         if let Some(output) = &mut self.mic_output {
             if let Err(e) = output.update_channel(&self.mic.settings, self.session.mic_channel) {
                 self.error = e;
+                self.session.preview.stop();
                 self.mic_output = None;
             } else {
                 if let Err(e) =

@@ -298,7 +298,7 @@ impl Drop for Engine {
         self.control.take();
         self.bridge.take();
         self.app.save_session(true);
-        self.app.session.preview.stop();
+        self.app.session.preview.finish();
         self.app.session.matrix.stop();
         self.app.mix.release();
         self.app.stop_output();
@@ -374,6 +374,9 @@ impl ApplicationHandler<UserEvent> for Host {
                 self.sync_focus();
             }
             WindowEvent::Occluded(hidden) => {
+                if hidden {
+                    self.engine.borrow_mut().app.session.preview.stop();
+                }
                 self.occluded = hidden;
                 self.sync_focus();
             }

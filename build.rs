@@ -6,6 +6,7 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=src/jack.c");
     println!("cargo:rerun-if-changed=src/filter.c");
+    println!("cargo:rerun-if-changed=src/duck.c");
     println!("cargo:rerun-if-changed=src/pin.c");
     println!("cargo:rerun-if-changed=src/dsp.c");
     let pw = pkg_config::Config::new()
@@ -13,6 +14,7 @@ fn main() {
         .expect("Install PipeWire development headers");
     cc::Build::new()
         .file("src/filter.c")
+        .file("src/duck.c")
         .file("src/jack.c")
         .file("src/pin.c")
         .includes(pw.include_paths)

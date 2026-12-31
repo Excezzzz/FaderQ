@@ -396,14 +396,21 @@ fn mixer(
     let width = 110.;
     let height = area.height() - 16.;
     let mut right = area.right();
-    for (channel, title) in [
-        (&snapshot.master, t("Master", "Мастер")),
-        (&snapshot.mic, t("Microphone", "Микрофон")),
+    for (channel, title, mapped) in [
+        (
+            &snapshot.master,
+            t("Master", "Мастер"),
+            controller.bound(None),
+        ),
+        (&snapshot.mic, t("Microphone", "Микрофон"), false),
     ] {
         if let Some(ch) = channel {
             right -= width;
             let rect = Rect::from_min_size(pos2(right, area.top()), vec2(width, height));
             strip(ui, rect, ch, title, audio, c, controller);
+            if mapped {
+                crate::theme::strip_outline(ui.painter(), rect, 1., c.accent);
+            }
         }
     }
     if right < area.right() {
@@ -424,6 +431,9 @@ fn mixer(
         }
         scroll.show(ui, |ui| {
             let (row, _) = ui.allocate_exact_size(vec2(w * count as f32, height), Sense::hover());
+            crate::theme::bank_outline(ui.painter(), row, count, w, 1., c.accent, |i| {
+                controller.bound(Some(i))
+            });
             for i in 0..count {
                 let rect = Rect::from_min_size(row.min + vec2(i as f32 * w, 0.), vec2(w, height));
                 if !ui.is_rect_visible(rect) {
@@ -432,6 +442,7 @@ fn mixer(
                 let title = format!("{} {:02}", t("CH", "КН"), i + 1);
                 let channel = controller.channel(snapshot, i);
                 let locked = locks.contains_key(&i);
+
                 if locked || channel.is_some_and(|ch| ch.app_key.is_some()) {
                     let button = Rect::from_center_size(
                         rect.right_top() + vec2(-13., 10.),

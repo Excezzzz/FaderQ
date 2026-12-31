@@ -537,12 +537,13 @@ impl Center {
                             if action(ui, &text, s, true) {
                                 self.install_prompt();
                             }
-                        } else if action(
-                            ui,
-                            t("Check for updates", "Проверить обновления"),
-                            s,
-                            false,
-                        ) {
+                        } else if ui
+                            .add(crate::theme::action(
+                                t("Check for updates", "Проверить обновления"),
+                                s,
+                            ))
+                            .clicked()
+                        {
                             self.check(true);
                         }
                         return;

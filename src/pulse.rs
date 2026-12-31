@@ -316,6 +316,29 @@ pub struct Recording {
     pub label: String,
 }
 
+pub fn mic_stream() -> Result<(u64, u32), String> {
+    let own = format!("faderq.mic.{}.in", std::process::id());
+    let found = query!(get_source_output_info_list, v, {
+        (v.proplist.get_str("node.name").as_deref() == Some(own.as_str()))
+            .then(|| {
+                v.proplist
+                    .get_str("object.serial")?
+                    .parse()
+                    .ok()
+                    .map(|serial| (serial, v.source))
+            })
+            .flatten()
+    })?;
+    match found.as_slice() {
+        [stream] => Ok(*stream),
+        _ => Err(crate::i18n::t(
+            "Microphone stream unavailable",
+            "Поток микрофона недоступен",
+        )
+        .into()),
+    }
+}
+
 pub fn recordings() -> Result<Vec<Recording>, String> {
     query!(get_source_output_info_list, v, {
         app_identity(&v.proplist, true).and_then(|(key, label)| {

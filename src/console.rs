@@ -4,48 +4,44 @@ use eframe::egui::{Color32 as C, *};
 fn text(p: &Painter, pos: Pos2, align: Align2, t: impl ToString, size: f32, c: C) {
     p.text(pos, align, t.to_string(), FontId::proportional(size), c);
 }
-pub fn button(ui: &mut Ui, r: Rect, title: &str, active: bool, s: f32) -> Response {
-    let pal = crate::theme::palette(ui.ctx());
-    let resp = ui
-        .interact(
-            r,
-            ui.id()
-                .with(("eq-button", r.left().to_bits(), r.top().to_bits())),
-            Sense::click(),
-        )
-        .on_hover_cursor(CursorIcon::PointingHand);
-    let hover = crate::theme::motion(ui.ctx(), resp.id.with("hover"), resp.hovered(), 0.11);
-    let lit = crate::theme::motion(ui.ctx(), resp.id.with("active"), active, 0.135);
-    let press = crate::theme::motion(
-        ui.ctx(),
-        resp.id.with("press"),
-        resp.is_pointer_button_down_on(),
-        0.075,
-    );
-    let fill = crate::theme::blend(
-        crate::theme::blend(pal.surface, pal.line, hover),
-        crate::theme::blend(pal.bg, pal.accent, 0.15),
-        lit,
-    );
-    let r = r.shrink2(r.size() * (0.02 * press));
-    ui.painter().rect_filled(r, 4. * s, fill);
-    if resp.has_focus() {
-        ui.painter().rect_stroke(
-            r,
-            4. * s,
-            Stroke::new(1_f32, pal.accent),
-            StrokeKind::Inside,
-        );
+pub use crate::theme::button;
+pub fn input_picker(
+    ui: &mut Ui,
+    rect: Rect,
+    s: f32,
+    mix: &mut crate::mixer::Mixer,
+    output: Option<&mut Output>,
+    session: &mut crate::session::Session,
+) -> Result<(), String> {
+    let name = mix
+        .inputs
+        .iter()
+        .find(|(k, _)| *k == mix.input)
+        .map_or(tr("Select input", "Выбрать вход"), |v| {
+            v.1.as_str()
+        });
+    let mut next = None;
+    crate::theme::dropdown(ui, "microphone", rect, s)
+        .selected_text(name.strip_suffix(" Analog Stereo").unwrap_or(name))
+        .show_ui(ui, |ui| {
+            if mix.inputs.is_empty() {
+                ui.weak(tr("No microphones found", "Микрофоны не найдены"));
+            }
+            for (id, label) in &mix.inputs {
+                if ui.selectable_label(*id == mix.input, label).clicked() && *id != mix.input {
+                    next = Some(id.clone());
+                }
+            }
+        });
+    if let Some(id) = next {
+        session.preview.stop();
+        if let Some(out) = output {
+            out.switch_input(&id)?;
+        }
+        mix.input = id;
+        session.meters = Default::default();
     }
-    text(
-        ui.painter(),
-        r.center(),
-        Align2::CENTER_CENTER,
-        title,
-        14. * s,
-        crate::theme::blend(pal.fg, pal.accent, lit),
-    );
-    resp
+    Ok(())
 }
 pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
     let pal = crate::theme::palette(ui.ctx());
@@ -54,10 +50,10 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         Sense::hover(),
     );
     let mic = app.mode == crate::Mode::Mic;
-    let (eq, output) = if mic {
-        (&mut app.mic, &mut app.mic_output)
+    let (eq, output, playback) = if mic {
+        (&mut app.mic, &mut app.mic_output, app.output.as_ref())
     } else {
-        (&mut app.eq, &mut app.output)
+        (&mut app.eq, &mut app.output, None)
     };
     let presets = if mic {
         &crate::zoom::MIC_PRESETS[..]
@@ -131,30 +127,21 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         return;
     }
     if mic {
-        let name = app
-            .mix
-            .inputs
-            .iter()
-            .find(|(k, _)| *k == app.mix.input)
-            .map(|v| v.1.as_str())
-            .unwrap_or(tr("Select input", "Выбрать вход"));
         let mr = Rect::from_min_size(
             pos2(x + 10. * s, r.top()),
             vec2((r.right() - x - 599. * s).min(320. * s), 33. * s),
         );
         let mut input_ui = ui.new_child(UiBuilder::new().max_rect(mr));
-        input_ui.add_enabled_ui(output.is_none() && !app.session.preview.active(), |ui| {
-            crate::theme::dropdown(ui, "microphone", mr, s)
-                .selected_text(
-                    RichText::new(name.strip_suffix(" Analog Stereo").unwrap_or(name))
-                        .size(14. * s),
-                )
-                .show_ui(ui, |ui| {
-                    for (id, label) in &app.mix.inputs {
-                        ui.selectable_value(&mut app.mix.input, id.clone(), label);
-                    }
-                });
-        });
+        if let Err(e) = input_picker(
+            &mut input_ui,
+            mr,
+            s,
+            &mut app.mix,
+            output.as_mut(),
+            &mut app.session,
+        ) {
+            app.error = e;
+        }
     }
     if button(
         ui,
@@ -189,30 +176,28 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         if button(
             ui,
             trial,
-            if app.session.preview.active() && crate::i18n::ru() {
-                "Остановить"
-            } else {
-                app.session.preview.label()
-            },
+            app.session.preview.label(),
             app.session.preview.active(),
             s,
         )
-        .on_hover_text(app.session.preview.label())
+        .on_hover_text(tr(
+            "Use headphones to avoid feedback. Other apps will fade out.",
+            "Используйте наушники, чтобы избежать свиста. Звук других приложений плавно затихнет.",
+        ))
         .clicked()
         {
             if app.session.preview.active() {
                 app.session.preview.stop();
             } else if eq.settings.muted {
                 app.error = tr("Unmute to preview", "Для теста включите звук").into();
-            } else if let Some(o) = output {
-                if let Err(e) = app.session.preview.start(o.mic_name()) {
-                    app.error = e;
-                }
-            } else if app.mix.inputs.iter().any(|(id, _)| id == &app.mix.input) {
-                if let Err(e) = app.session.preview.temporary(
+            } else if output.is_some() || app.mix.inputs.iter().any(|(id, _)| id == &app.mix.input)
+            {
+                if let Err(e) = app.session.preview.start(
                     &app.mix.input,
                     &eq.settings,
                     app.session.mic_channel,
+                    output.as_ref(),
+                    playback,
                 ) {
                     app.error = e;
                 }
@@ -502,17 +487,33 @@ pub(crate) fn drag_header(response: &Response, bank: Id, slot: usize, label: &st
         });
     }
 }
-pub(crate) fn midi_zone(ui: &Ui, rect: Rect, s: f32) {
-    let pal = crate::theme::palette(ui.ctx());
-    ui.painter()
-        .rect_filled(rect, 0., pal.accent.gamma_multiply(0.055));
-    ui.painter().hline(
-        rect.x_range(),
-        rect.top() + s,
-        Stroke::new(1.5 * s, pal.accent.gamma_multiply(0.65)),
-    );
-}
 impl StripLayout {
+    pub(crate) fn outline(&self, ui: &Ui, app: &App, count: usize, s: f32) {
+        let Source::Device(Some(live)) = &app.source else {
+            return;
+        };
+        let bound = |slot| {
+            app.transport
+                .midi
+                .fader_bound(&live.name, &app.profile, slot)
+        };
+        let pal = crate::theme::palette(ui.ctx());
+        let mut row = self.viewport.translate(vec2(-self.offset * self.width, 0.));
+        if self.overflow() {
+            row.max.y -= 14. * s;
+        }
+        let painter = ui.painter().with_clip_rect(self.viewport);
+        crate::theme::bank_outline(&painter, row, count, self.width, s, pal.accent, |i| {
+            bound(Some(i))
+        });
+        if bound(None) {
+            let master = Rect::from_min_size(
+                self.viewport.right_top(),
+                vec2(self.width, self.viewport.height()),
+            );
+            crate::theme::strip_outline(ui.painter(), master, s, pal.accent);
+        }
+    }
     pub(crate) fn drop_strip(
         &self,
         ui: &Ui,
@@ -539,7 +540,6 @@ impl StripLayout {
             )
             .shrink(2. * s);
             let p = painter.with_clip_rect(self.viewport);
-            p.rect_filled(rect, 5. * s, pal.accent.gamma_multiply(0.12));
             p.rect_stroke(
                 rect,
                 5. * s,
@@ -763,6 +763,8 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
     let step = layout.width;
     // Keep room for the readouts, reset buttons and scale inside each strip.
     let s = s.min(step / 116.).min(r.height() / 460.);
+    layout.outline(ui, app, n, s);
+    let m = &mut app.mix;
     for (i, x, clip) in layout.columns(ui.clip_rect()) {
         ui.set_clip_rect(clip);
         let p = ui.painter().clone();
@@ -784,25 +786,13 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
         let selected = stereo && m.selected_pan() == Some(i);
         let highlight =
             crate::theme::motion(ui.ctx(), Id::new(("pan-highlight", i)), selected, 0.15);
-        p.rect_filled(
-            col.shrink(1.),
-            5. * s,
-            crate::theme::blend(pal.bg, pal.surface, if master { 1. } else { highlight }),
-        );
-        if !master {
+        let pinned = !master && !m.is_auto(i);
+        if !master && i + 1 < n {
             p.vline(
                 col.right(),
                 col.y_range().shrink(6. * s),
                 Stroke::new(s, pal.line),
             );
-        }
-        if let Source::Device(Some(live)) = &app.source
-            && app
-                .transport
-                .midi
-                .fader_bound(&live.name, &app.profile, (!master).then_some(i))
-        {
-            midi_zone(ui, col, s);
         }
         let select =
             Rect::from_center_size(pos2(x, r.top() + 23. * s), vec2(step - 56. * s, 36. * s));
@@ -833,13 +823,6 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                     Some(m.strips[i].key.clone())
                 };
             }
-            if selected || press.hovered() {
-                p.hline(
-                    col.x_range().shrink(12. * s),
-                    col.top() + s,
-                    Stroke::new(1.5 * s, if selected { pal.accent } else { pal.track }),
-                );
-            }
         }
         let at = |y| pos2(x, r.top() + y * s);
         let row = |y| Rect::from_center_size(pos2(x, y), vec2(step - 14. * s, 34. * s));
@@ -862,7 +845,6 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
             },
         );
         if !master {
-            let pinned = !m.is_auto(i);
             let center = at(24.) - vec2(step / 2. - 16. * s, 0.);
             let pin = ui
                 .interact(

@@ -61,11 +61,17 @@ impl Mirror {
         let prefix = format!("faderq.bus.{pid}.");
         let mut rules = String::new();
         for (i, target) in targets.iter().enumerate() {
-            // Only exact node names emitted by Output::bus in this process.
+            // Match literal device names only. PipeWire treats a leading tilde as a regex.
             let valid = target
                 .strip_prefix(&prefix)
                 .and_then(|n| n.parse::<u64>().ok())
-                .is_some_and(|n| target == &format!("{prefix}{n}"));
+                .is_some_and(|n| target == &format!("{prefix}{n}"))
+                || target == &format!("faderq.eq.{pid}")
+                || (!target.is_empty()
+                    && !crate::pulse::processor_node(target)
+                    && target
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)));
             if !valid || targets[..i].contains(target) {
                 return Err("Invalid or duplicate FaderQ bus".into());
             }
@@ -151,6 +157,16 @@ fn config(name: &str, source: Option<&str>, sink: Option<&str>, path: &str) -> S
             format!(r#"node.name = "{name}" media.class = Audio/Sink priority.session = 1"#),
             format!(r#"node.name = "{name}.out" node.passive = true {target}"#),
         )
+    };
+    let bus_label;
+    let label = if name.starts_with("faderq.bus.") {
+        bus_label = format!(
+            "FaderQ · Output {}",
+            name.rsplit('.').next().unwrap_or_default()
+        );
+        &bus_label
+    } else {
+        label
     };
     format!(
         r#"
@@ -294,6 +310,21 @@ impl Output {
         routes.processing(true)?;
         out.routes = Some(routes);
         Ok(out)
+    }
+    // Keep the virtual source and all of its recording clients alive.
+    pub fn switch_input(&mut self, input: &str) -> Result<(), String> {
+        use crate::pulse;
+        if !self.mic
+            || pulse::processor_node(input)
+            || !pulse::sources()?.iter().any(|(name, _)| name == input)
+        {
+            return Err(crate::i18n::t("Microphone unavailable", "Микрофон недоступен").into());
+        }
+        crate::routing::pin_input(input)?;
+        if let Some(route) = &mut self.mic_route {
+            route.follow_input(input);
+        }
+        Ok(())
     }
     pub fn default_input(&mut self, input: &str, enabled: bool) -> Result<(), String> {
         if !enabled {

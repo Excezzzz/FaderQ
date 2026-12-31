@@ -18,76 +18,91 @@ fn caption(ui: &Ui, at: Pos2, text: &str, size: f32, color: Color32) {
 }
 pub fn section(ui: &mut Ui, s: f32, name: &str) {
     let pal = theme::palette(ui.ctx());
-    ui.add_space(19. * s);
-    let r = row(ui, 32., s);
-    caption(
-        ui,
+    ui.add_space(10. * s);
+    let r = row(ui, 27., s);
+    let title = ui.painter().text(
         r.left_center(),
-        &name.to_uppercase(),
-        12. * s,
-        pal.muted,
+        Align2::LEFT_CENTER,
+        name,
+        crate::panel::bold(ui.ctx(), 14. * s),
+        pal.fg,
     );
-    ui.painter()
-        .hline(r.x_range(), r.bottom(), Stroke::new(1_f32, pal.line));
-    ui.add_space(7. * s);
+    ui.painter().hline(
+        title.right() + 12. * s..=r.right(),
+        r.center().y,
+        Stroke::new(1_f32, pal.line),
+    );
 }
 pub fn toggle(ui: &mut Ui, s: f32, title: &str, detail: &str, value: &mut bool) -> bool {
     let pal = theme::palette(ui.ctx());
-    let r = row(ui, if detail.is_empty() { 44. } else { 58. }, s);
+    let indent = 42. * s;
+    let width = (ui.available_width() - indent).max(1.);
+    let help = ui.painter().layout(
+        detail.into(),
+        FontId::proportional(13. * s),
+        pal.muted,
+        width,
+    );
+    let height = if detail.is_empty() {
+        32.
+    } else {
+        28. + help.size().y / s
+    };
+    let r = row(ui, height, s);
     let resp = ui
         .interact(r, ui.id().with(title), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
     if resp.clicked() {
         *value = !*value;
     }
-    resp.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, *value, title));
+    resp.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *value, title));
     let hover = resp.hovered() || resp.has_focus();
     let t = theme::motion(ui.ctx(), resp.id.with("enabled"), *value, 0.14);
+    let y = if detail.is_empty() {
+        r.center().y
+    } else {
+        r.top() + 14. * s
+    };
+    let c = pos2(r.left() + 16. * s, y);
+    let p = ui.painter();
+    p.rect_filled(
+        Rect::from_center_size(c, vec2(30., 16.) * s),
+        8. * s,
+        theme::blend(pal.track, pal.accent, t),
+    );
+    p.circle_filled(
+        c + vec2(lerp(-7.0..=7.0, t), 0.) * s,
+        5.8 * s,
+        theme::blend(pal.fg, pal.bg, t),
+    );
     caption(
         ui,
-        r.left_center() - vec2(0., if detail.is_empty() { 0. } else { 10. * s }),
+        pos2(r.left() + indent, y),
         title,
-        15. * s,
+        14. * s,
         if hover { pal.accent } else { pal.fg },
     );
     if !detail.is_empty() {
-        caption(
-            ui,
-            r.left_center() + vec2(0., 10. * s),
-            detail,
-            13. * s,
-            pal.muted,
-        );
+        p.galley(pos2(r.left() + indent, y + 10. * s), help, pal.muted);
     }
-    let c = r.right_center() - vec2(18. * s, 0.);
-    ui.painter().rect_filled(
-        Rect::from_center_size(c, vec2(33., 17.) * s),
-        9. * s,
-        theme::blend(pal.track, pal.accent, t),
-    );
-    ui.painter().circle_filled(
-        c + vec2(lerp(-8.0..=8.0, t), 0.) * s,
-        6.3 * s,
-        theme::blend(pal.fg, pal.bg, t),
-    );
     resp.clicked()
 }
 fn choice(ui: &mut Ui, s: f32, title: &str, labels: [&str; 2], value: &mut bool) {
     let pal = theme::palette(ui.ctx());
-    let r = row(ui, 48., s);
-    caption(ui, r.left_center(), title, 15. * s, pal.fg);
+    let r = row(ui, 36., s);
+    caption(ui, r.left_center(), title, 14. * s, pal.fg);
     let start = r.right_center() - vec2(222. * s, 0.);
     let at = |i: f32| start + vec2((56. + 110. * i) * s, 0.);
     let id = ui.id().with(title);
     let t = theme::motion(ui.ctx(), id.with("position"), *value, 0.15);
     let p = ui.painter();
     p.rect_filled(
-        Rect::from_center_size(at(0.5), vec2(222., 34.) * s),
+        Rect::from_center_size(at(0.5), vec2(222., 30.) * s),
         6. * s,
         pal.surface,
     );
     p.rect_filled(
-        Rect::from_center_size(at(t), vec2(108., 30.) * s),
+        Rect::from_center_size(at(t), vec2(108., 26.) * s),
         5. * s,
         theme::blend(pal.surface, pal.fg, 0.095),
     );
@@ -122,7 +137,7 @@ fn choice(ui: &mut Ui, s: f32, title: &str, labels: [&str; 2], value: &mut bool)
 }
 fn motion_speed(ui: &mut Ui, s: f32, speed: &mut u16) {
     let pal = theme::palette(ui.ctx());
-    let r = row(ui, 46., s);
+    let r = row(ui, 36., s);
     let id = ui.id().with("motion-speed");
     let track = Rect::from_center_size(r.right_center() - vec2(144. * s, 0.), vec2(156., 34.) * s);
     let reset = ui
@@ -170,7 +185,7 @@ fn motion_speed(ui: &mut Ui, s: f32, speed: &mut u16) {
     caption(
         ui,
         r.left_center(),
-        t("Animation speed", "Скорость"),
+        t("Animation speed", "Скорость анимации"),
         15. * s,
         pal.fg,
     );
@@ -226,7 +241,7 @@ fn motion_speed(ui: &mut Ui, s: f32, speed: &mut u16) {
     caption(
         ui,
         demo.left_center(),
-        crate::i18n::t("Preview motion", "Анимация"),
+        crate::i18n::t("Preview motion", "Проверить"),
         13. * s,
         if preview.hovered() || preview.has_focus() {
             pal.accent
@@ -251,7 +266,7 @@ fn motion_speed(ui: &mut Ui, s: f32, speed: &mut u16) {
 
 pub fn general(ui: &mut Ui, app: &mut App, s: f32) {
     let pal = theme::palette(ui.ctx());
-    ui.spacing_mut().item_spacing.x = 76. * s;
+    ui.spacing_mut().item_spacing.x = 36. * s;
     ui.columns(2, |cols| {
         let ui = &mut cols[0];
         section(ui, s, t("Appearance", "Оформление"));
@@ -278,7 +293,7 @@ pub fn general(ui: &mut Ui, app: &mut App, s: f32) {
         choice(
             ui,
             s,
-            t("Layout", "Вид"),
+            t("Density", "Плотность"),
             [t("Standard", "Обычный"), t("Compact", "Компактный")],
             &mut prefs.compact,
         );
@@ -294,7 +309,7 @@ pub fn general(ui: &mut Ui, app: &mut App, s: f32) {
         toggle(
             ui,
             s,
-            t("Peak hold", "Пиковый уровень"),
+            t("Peak hold", "Удержание пика"),
             t(
                 "Hold the highest peak for 700 ms.",
                 "Показывать максимальный пик 700 мс.",
@@ -328,7 +343,7 @@ pub fn general(ui: &mut Ui, app: &mut App, s: f32) {
             toggle(
                 ui,
                 s,
-                t("Run in background", "Фоновая работа"),
+                t("Close to tray", "Сворачивать в трей"),
                 t(
                     "Keep audio processing active when the window closes.",
                     "Обрабатывать звук при закрытом окне.",
@@ -350,7 +365,7 @@ pub fn general(ui: &mut Ui, app: &mut App, s: f32) {
                 app.error = e.to_string();
             }
         });
-        section(ui, s, t("Control", "Управление"));
+        section(ui, s, t("Faders & MIDI", "Фейдеры и MIDI"));
         ui.add_enabled_ui(live && !app.session.no_midi, |ui| {
             if toggle(
                 ui,
@@ -386,7 +401,7 @@ pub fn general(ui: &mut Ui, app: &mut App, s: f32) {
         toggle(
             ui,
             s,
-            t("Reduce motion", "Уменьшить движение"),
+            t("Reduce motion", "Без анимации"),
             t(
                 "Skip transitions and keep meters live.",
                 "Отключить переходы, оставить индикаторы.",

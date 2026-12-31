@@ -24,14 +24,14 @@ Zoom R8 was tested on EndeavourOS with PipeWire. Experimental profiles include Z
 | --- | --- |
 | **F1 · Equalizer** | Drag a band to change frequency and gain, scroll to adjust Q and watch the processed spectrum. Check RMS and stereo correlation below the graph. |
 | **F2 · Mixer** | Adjust volume, balance and mute per app. Pin an app to a channel or let FaderQ reuse idle channels as new apps start. |
-| **F3 · Microphone** | Choose an input, calibrate for speech and play back a four-second test. Select **FaderQ Mic** in the receiving app. |
+| **F3 · Microphone** | Choose an input, calibrate for speech and use **Listen** with headphones to monitor live. Other apps fade back in when you stop. Select **FaderQ Mic** in the receiving app. |
 | **F4 · Effects** | Set filters, expansion, compression, reverb, stereo width, mono bass and peak limiting independently for playback and microphone. Voice cleanup uses RNNoise. |
 | **F5 · Settings** | Manage local profiles, change device defaults, bind transport controls and customize meters, colors and login behavior. |
 | **F7 · Inputs / Outputs** | Choose playback devices, output profiles and microphone inputs per application on Linux. |
 
 Drag an unlocked channel number or EQ frequency label to move or swap assignments. Moving apps pins them. Click empty graph space to add a band, right-click a point to remove it and scroll over it to adjust Q.
 
-In Inputs / Outputs, read down an application column. Select multiple outputs for simultaneous playback. Each output can use Live EQ, Direct or a saved profile. Select one microphone per recording app. System releases the assignment. Apps can play through their previous device before detection or after disconnection. Routing does not guarantee audio privacy.
+In Inputs / Outputs, read down an application column. Select multiple outputs for simultaneous playback. Adjust device volume in the Volume column. Each output can use Live EQ, Direct or a saved profile. Select one microphone per recording app. System releases the assignment. Apps can play through their previous device before detection or after disconnection. Routing does not guarantee audio privacy.
 
 ## Updates and removal
 

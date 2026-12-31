@@ -87,13 +87,66 @@ fn profile(ui: &mut Ui, rect: Rect, key: &str, names: &[String], matrix: &mut Ma
     }
 }
 
+fn output_fader(ui: &mut Ui, r: Rect, sink: &crate::mixer::Channel, s: f32) -> Option<f32> {
+    let pal = palette(ui.ctx());
+    let hit = ui
+        .interact(
+            r,
+            ui.id().with(("device-volume", &sink.key)),
+            Sense::click_and_drag(),
+        )
+        .on_hover_cursor(CursorIcon::ResizeHorizontal);
+    let track = r.shrink2(vec2(7. * s, 0.)).with_max_x(r.right() - 59. * s);
+    let drag = hit.dragged() || hit.clicked();
+    let value = if hit.double_clicked() {
+        Some(1.)
+    } else if drag {
+        hit.interact_pointer_pos()
+            .map(|pos| remap_clamp(pos.x, track.x_range(), 0.0..=1.0))
+    } else {
+        None
+    };
+    let v = value.unwrap_or(sink.level);
+    let x = lerp(track.x_range(), v.clamp(0., 1.));
+    let y = track.center().y;
+    let color = if hit.hovered() || drag {
+        pal.accent
+    } else if sink.muted {
+        pal.muted
+    } else {
+        pal.fg
+    };
+    let p = ui.painter();
+    p.hline(track.x_range(), y, Stroke::new(2. * s, pal.track));
+    p.hline(track.left()..=x, y, Stroke::new(2. * s, color));
+    p.circle_filled(pos2(x, y), 5. * s, color);
+    p.text(
+        r.right_center() - vec2(4. * s, 0.),
+        Align2::RIGHT_CENTER,
+        format!("{:.0}%", 100. * v),
+        FontId::monospace(13. * s),
+        color,
+    );
+    hit.on_hover_text(t(
+        "Device volume · double-click for 100%",
+        "Громкость устройства · двойной щелчок для 100%",
+    ));
+    value
+}
 struct Grid<'a> {
     devices: Vec<Port>,
     apps: Vec<Port>,
     profiles: Option<&'a [String]>,
 }
 impl Grid<'_> {
-    fn show(self, ui: &mut Ui, m: &mut Matrix, s: f32) {
+    fn show(
+        self,
+        ui: &mut Ui,
+        m: &mut Matrix,
+        s: f32,
+        sinks: &[crate::mixer::Channel],
+        change: &mut Option<(String, f32)>,
+    ) {
         let input = self.profiles.is_none();
         let pal = palette(ui.ctx());
         let title = if input {
@@ -101,7 +154,16 @@ impl Grid<'_> {
         } else {
             t("Outputs", "Выходы")
         };
-        let description = if input {
+        let description = if !self.apps.is_empty() && self.apps.iter().all(|a| a.offline) {
+            if input {
+                t(
+                    "No apps using the microphone",
+                    "Приложения не используют микрофон",
+                )
+            } else {
+                t("No apps playing audio", "Нет воспроизведения")
+            }
+        } else if input {
             t("One microphone per app", "Один микрофон на приложение")
         } else {
             t(
@@ -126,7 +188,7 @@ impl Grid<'_> {
             14. * s,
             true,
         );
-        let side = 336. * s;
+        let side = if input { 336. } else { 524. } * s;
         let width = 100. * s;
         let h = 46. * s;
         let rows = self.devices.len() + 1;
@@ -139,7 +201,12 @@ impl Grid<'_> {
         let stroke = Stroke::new(1_f32, pal.line);
         let p = ui.painter().clone();
         for j in 0..=rows + 1 {
-            p.hline(r.x_range(), y(j), stroke);
+            let end = if self.apps.is_empty() && j > 0 && j <= rows {
+                split
+            } else {
+                r.right()
+            };
+            p.hline(r.left()..=end, y(j), stroke);
         }
         p.vline(split, y(0)..=y(rows + 1), stroke);
         let header = Rect::from_min_size(origin, vec2(side, h)).shrink2(vec2(10. * s, 0.));
@@ -156,6 +223,14 @@ impl Grid<'_> {
             true,
         );
         if !input {
+            label(
+                ui,
+                header.with_min_x(split - 330. * s),
+                t("Volume", "Громкость"),
+                pal.muted,
+                14. * s,
+                true,
+            );
             label(
                 ui,
                 header.with_min_x(split - 145. * s),
@@ -178,7 +253,7 @@ impl Grid<'_> {
             let name = if input {
                 row
             } else {
-                row.with_max_x(split - 161. * s)
+                row.with_max_x(split - 341. * s)
             };
             let ink = if device.offline { pal.muted } else { pal.fg };
             let caption = if device.offline {
@@ -194,6 +269,17 @@ impl Grid<'_> {
             )
             .on_hover_text(format!("{caption}\n{}", device.key));
             if let Some(names) = self.profiles {
+                if let Some(sink) = sinks.iter().find(|c| c.key == device.key)
+                    && let Some(level) = output_fader(
+                        ui,
+                        row.with_min_x(split - 334. * s)
+                            .with_max_x(split - 162. * s),
+                        sink,
+                        s,
+                    )
+                {
+                    *change = Some((device.key.clone(), level));
+                }
                 profile(
                     ui,
                     row.with_min_x(split - 153. * s).shrink2(vec2(0., 7. * s)),
@@ -206,21 +292,33 @@ impl Grid<'_> {
         }
         let area = Rect::from_min_max(pos2(split, origin.y), r.max);
         if self.apps.is_empty() {
-            label(
-                ui,
-                area.shrink(16. * s),
-                if input {
-                    t(
-                        "Open a microphone in an app to route it here.",
-                        "Откройте микрофон в приложении для настройки входа.",
+            let body = area.with_max_y(y(rows + 1)).intersect(ui.clip_rect());
+            if body.is_positive() {
+                let (icon, message) = if input {
+                    (
+                        crate::icons::Icon::Mic,
+                        t(
+                            "No apps using the microphone",
+                            "Приложения не используют микрофон",
+                        ),
                     )
                 } else {
-                    t("Start playback in an app.", "Включите звук в приложении.")
-                },
-                pal.muted,
-                14. * s,
-                true,
-            );
+                    (
+                        crate::icons::Icon::Mixer,
+                        t("No apps playing audio", "Нет воспроизведения"),
+                    )
+                };
+                let painter = p.with_clip_rect(body);
+                let text = painter.layout(
+                    message.into(),
+                    FontId::proportional(14. * s),
+                    pal.muted,
+                    (body.width() - 54. * s).max(1.),
+                );
+                let at = body.center() - vec2((text.size().x + 30. * s) * 0.5, 0.);
+                crate::icons::draw(&painter, at + vec2(10. * s, 0.), icon, 0.88 * s, pal.muted);
+                painter.galley(at + vec2(30. * s, -0.5 * text.size().y), text, pal.muted);
+            }
             return;
         }
         let mut child = ui.new_child(UiBuilder::new().max_rect(area));
@@ -354,7 +452,18 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         apps,
         profiles: Some(&app.session.profiles),
     };
-    let (sources, clients) = app.session.matrix.capture.lock().unwrap().clone();
+    let (sources, clients) = {
+        let (mut sources, clients) = app.session.matrix.capture.lock().unwrap().clone();
+        for (key, name) in &app.mix.inputs {
+            if !sources.iter().any(|(k, _)| k == key) {
+                sources.push((key.clone(), name.clone()));
+            }
+        }
+        if app.mic_output.is_some() && !sources.iter().any(|(k, _)| k == "faderq.mic") {
+            sources.push(("faderq.mic".into(), "FaderQ Mic".into()));
+        }
+        (sources, clients)
+    };
     let devices = ports(
         sources,
         m.inputs.values().cloned().collect::<Vec<_>>().into_iter(),
@@ -370,9 +479,21 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         apps,
         profiles: None,
     };
-    ScrollArea::vertical().id_salt("routing").show(ui, |ui| {
-        playback.show(ui, m, s);
-        ui.add_space(12. * s);
-        recording.show(ui, m, s);
+    let mut change = None;
+    let half = (ui.available_height() - 12. * s) * 0.5;
+    let desired = |g: &Grid<'_>| (148. + 46. * g.devices.len() as f32) * s + 8.;
+    let out_height = desired(&playback).min(half + (half - desired(&recording)).max(0.));
+    ScrollArea::vertical()
+        .id_salt("routing-out")
+        .max_height(out_height)
+        .show(ui, |ui| {
+            playback.show(ui, m, s, &app.mix.sinks, &mut change);
+        });
+    ui.add_space(12. * s);
+    ScrollArea::vertical().id_salt("routing-in").show(ui, |ui| {
+        recording.show(ui, m, s, &[], &mut change);
     });
+    if let Some((key, value)) = change {
+        app.mix.output_level(&key, value);
+    }
 }

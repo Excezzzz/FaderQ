@@ -1,4 +1,40 @@
 use eframe::egui::{Color32 as C, Context, Stroke, Visuals};
+pub fn bank_outline(
+    p: &eframe::egui::Painter,
+    row: eframe::egui::Rect,
+    count: usize,
+    width: f32,
+    s: f32,
+    accent: C,
+    bound: impl Fn(usize) -> bool,
+) {
+    let mut start = None;
+    for i in 0..=count {
+        if i < count && bound(i) {
+            start.get_or_insert(i);
+        } else if let Some(first) = start.take() {
+            strip_outline(
+                p,
+                row.with_min_x(row.left() + first as f32 * width)
+                    .with_max_x(row.left() + i as f32 * width),
+                s,
+                accent,
+            );
+        }
+    }
+}
+
+pub fn strip_outline(p: &eframe::egui::Painter, rect: eframe::egui::Rect, s: f32, accent: C) {
+    use eframe::egui::{StrokeKind, vec2};
+    let inset = (3. * s).max(2.);
+    p.rect_stroke(
+        rect.shrink2(vec2(inset, 1.)),
+        (8. * s).max(5.),
+        Stroke::new(1.0_f32, accent.gamma_multiply(0.68)),
+        StrokeKind::Inside,
+    );
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub struct Palette {
     pub bg: C,
@@ -169,14 +205,68 @@ fn install(ctx: &Context, t: f32, rgb: [u8; 3]) {
 }
 
 use eframe::egui::*;
-#[cfg(target_os = "linux")]
+pub fn button(ui: &mut Ui, r: Rect, title: &str, active: bool, s: f32) -> Response {
+    let pal = crate::theme::palette(ui.ctx());
+    let resp = ui
+        .interact(
+            r,
+            ui.id()
+                .with(("eq-button", r.left().to_bits(), r.top().to_bits())),
+            Sense::click(),
+        )
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let hover = crate::theme::motion(ui.ctx(), resp.id.with("hover"), resp.hovered(), 0.11);
+    let lit = crate::theme::motion(ui.ctx(), resp.id.with("active"), active, 0.135);
+    let press = crate::theme::motion(
+        ui.ctx(),
+        resp.id.with("press"),
+        resp.is_pointer_button_down_on(),
+        0.075,
+    );
+    let fill = crate::theme::blend(
+        crate::theme::blend(pal.surface, pal.line, hover),
+        crate::theme::blend(pal.bg, pal.accent, 0.15),
+        lit,
+    );
+    let r = r.shrink2(r.size() * (0.02 * press));
+    ui.painter().rect_filled(r, 4. * s, fill);
+    if resp.has_focus() {
+        ui.painter().rect_stroke(
+            r,
+            4. * s,
+            Stroke::new(1_f32, pal.accent),
+            StrokeKind::Inside,
+        );
+    }
+    ui.painter().text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        title,
+        FontId::proportional(14. * s),
+        crate::theme::blend(pal.fg, pal.accent, lit),
+    );
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), title));
+    resp
+}
+
+pub fn action(title: &str, s: f32) -> impl Widget + '_ {
+    move |ui: &mut Ui| {
+        let w = ui
+            .painter()
+            .layout_no_wrap(title.into(), FontId::proportional(14. * s), C::WHITE)
+            .size()
+            .x;
+        let (r, _) =
+            ui.allocate_exact_size(vec2((w + 24. * s).max(74. * s), 32. * s), Sense::hover());
+        button(ui, r, title, false, s)
+    }
+}
 pub struct Dropdown {
     rect: Rect,
     id: Id,
     text: WidgetText,
     s: f32,
 }
-#[cfg(target_os = "linux")]
 pub fn dropdown(ui: &mut Ui, id: impl std::hash::Hash, rect: Rect, s: f32) -> Dropdown {
     Dropdown {
         rect,
@@ -185,7 +275,6 @@ pub fn dropdown(ui: &mut Ui, id: impl std::hash::Hash, rect: Rect, s: f32) -> Dr
         s,
     }
 }
-#[cfg(target_os = "linux")]
 impl Dropdown {
     pub fn selected_text(mut self, text: impl Into<WidgetText>) -> Self {
         self.text = text.into();
@@ -243,7 +332,6 @@ impl Dropdown {
         menu(&resp, s, r.width().max(186. * s), contents);
     }
 }
-#[cfg(target_os = "linux")]
 pub fn menu(resp: &Response, s: f32, width: f32, contents: impl FnOnce(&mut Ui)) {
     let pal = palette(&resp.ctx);
     let frame = Frame::popup(&resp.ctx.style())

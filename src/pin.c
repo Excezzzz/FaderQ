@@ -14,6 +14,7 @@ struct pin {
     size_t count;
     uint64_t sink;
     bool found_sink;
+    const char *input;
     int seq, error;
 };
 
@@ -34,9 +35,18 @@ static void global(void *data, uint32_t id, uint32_t permissions, const char *ty
     const char *class = spa_dict_lookup(props, PW_KEY_MEDIA_CLASS);
     if (!value || !class) return;
     uint64_t serial = strtoull(value, NULL, 10);
-    if (serial == p->sink && !strcmp(class, "Audio/Sink"))
-        p->found_sink = true;
-    if (strcmp(class, "Stream/Output/Audio")) return;
+    if (p->input) {
+        const char *name = spa_dict_lookup(props, PW_KEY_NODE_NAME);
+        if (!strcmp(class, "Audio/Source") && name && !strcmp(name, p->input)) {
+            p->sink = serial;
+            p->found_sink = true;
+        }
+        if (strcmp(class, "Stream/Input/Audio")) return;
+    } else {
+        if (serial == p->sink && !strcmp(class, "Audio/Sink"))
+            p->found_sink = true;
+        if (strcmp(class, "Stream/Output/Audio")) return;
+    }
     for (size_t i = 0; i < p->count; i++)
         if (p->serials[i] == serial) p->ids[i] = id;
 }
@@ -80,8 +90,8 @@ static int roundtrip(struct pin *p, struct pw_core *core, struct pw_loop *loop) 
 
 // Called after the filter has initialized PipeWire. All callbacks run on
 // this thread and the connection is closed before the borrowed slice expires.
-int msd_pin(const uint64_t *streams, size_t count, uint64_t sink) {
-    struct pin p = { .serials = streams, .count = count, .sink = sink };
+int msd_pin(const uint64_t *streams, size_t count, uint64_t sink, const char *input) {
+    struct pin p = { .serials = streams, .count = count, .sink = sink, .input = input };
     struct spa_hook registry_listener, core_listener;
     struct pw_context *ctx = NULL;
     struct pw_core *core = NULL;
@@ -102,9 +112,12 @@ int msd_pin(const uint64_t *streams, size_t count, uint64_t sink) {
     pw_registry_add_listener(p.registry, &registry_listener, &registry_events, &p);
     if (roundtrip(&p, core, loop) < 0 || !p.metadata || !p.found_sink) goto out;
     char target[32];
-    snprintf(target, sizeof(target), "%" PRIu64, sink);
+    snprintf(target, sizeof(target), "%" PRIu64, p.sink);
     for (size_t i = 0; i < count; i++) {
-        if (p.ids[i] == PW_ID_ANY) continue; // client exited
+        if (p.ids[i] == PW_ID_ANY) {
+            if (input) goto out;
+            continue; // playback client exited
+        }
         if (pw_metadata_set_property(p.metadata, p.ids[i], PW_KEY_TARGET_OBJECT,
                                     "Spa:Id", target) < 0) goto out;
     }

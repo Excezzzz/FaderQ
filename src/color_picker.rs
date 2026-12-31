@@ -95,7 +95,7 @@ pub fn show(ui: &mut egui::Ui, accent: &mut [u8; 3], s: f32) {
     let c = theme::palette(&ctx);
     let id = ui.make_persistent_id("accent-picker");
     let (row, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 44. * s), Sense::click());
+        ui.allocate_exact_size(vec2(ui.available_width(), 36. * s), Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
     let t = theme::motion(
         &ctx,
@@ -114,13 +114,13 @@ pub fn show(ui: &mut egui::Ui, accent: &mut [u8; 3], s: f32) {
         c.fg,
     );
     p.rect_filled(
-        Rect::from_center_size(at(68.), vec2(136., 32.) * s),
+        Rect::from_center_size(at(111.), vec2(222., 30.) * s),
         6. * s,
         theme::blend(c.surface, c.hover, t),
     );
-    swatch(p, at(117.), *accent, 9. * s, c.track);
+    swatch(p, at(204.), *accent, 9. * s, c.track);
     p.text(
-        at(65.),
+        at(113.),
         Align2::CENTER_CENTER,
         hex(*accent),
         FontId::monospace(14. * s),

@@ -175,6 +175,12 @@ fn lock_targets<'a>(
         .collect()
 }
 impl Controller {
+    pub fn bound(&self, slot: Option<usize>) -> bool {
+        self.input
+            .as_ref()
+            .is_some_and(|input| self.learn.fader_bound(&input.name, &self.profile, slot))
+    }
+
     pub fn new() -> Self {
         let profile = zoom::profile();
 
@@ -190,8 +196,13 @@ impl Controller {
         }
     }
     pub fn learn_ui(&mut self, ui: &mut eframe::egui::Ui, count: usize) {
-        self.learn
-            .ui(ui, count, self.input.as_ref().map(|l| l.name.as_str()));
+        self.learn.ui(
+            ui,
+            count,
+            self.input.as_ref().map(|l| l.name.as_str()),
+            &self.profile,
+            1.,
+        );
     }
     pub fn count(&self) -> usize {
         self.slots.len()
