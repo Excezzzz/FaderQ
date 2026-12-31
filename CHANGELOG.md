@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.9
+
+- Linux **Inputs / Outputs** (F7) puts apps in columns and devices in rows. Send each app to one or more outputs, with a separate processing profile for each device. Route a microphone to each recording app independently.
+- Drag an unlocked channel number or an EQ frequency label to move or swap assignments. Connected MIDI faders are highlighted. Moved apps are pinned automatically.
+- Press anywhere outside notification history to dismiss it without losing the click.
+- Linux playback and microphone EQ now let you right-click any point to delete it, including factory and MIDI-bound points.
+- Faders 1–8 stay in hardware order. Removing a point frees its slot without moving neighboring assignments. New points use available slots, then appear as mouse-controlled strips.
+- Master stays separate, even when every EQ point has been removed. Existing custom assignments are preserved.
+
 ## 1.0.8
 
 - App and Master volume faders respond immediately while FaderQ is unfocused or in the tray. This includes MIDI Learn volume assignments. Check physical fader positions before moving them, especially at high levels.

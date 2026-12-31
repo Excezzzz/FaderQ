@@ -237,7 +237,7 @@ pub struct Center {
     active: VecDeque<Instant>,
     pending_update: bool,
     next_check: Option<Instant>,
-    just_opened: bool,
+    bell_rect: Option<Rect>,
     work: Option<Work>,
     pub restart: Option<updater::Installation>,
     release: Option<updater::Release>,
@@ -437,6 +437,7 @@ impl Center {
         self.unread = false;
     }
     pub fn handle_bell(&mut self, response: &Response) {
+        self.bell_rect = Some(response.interact_rect);
         if response.clicked() {
             self.toggle();
         }
@@ -446,7 +447,7 @@ impl Center {
     }
     fn toggle(&mut self) {
         self.open = !self.open;
-        self.just_opened = self.open;
+
         self.unread = false;
         self.active.clear();
         self.prompt = None;
@@ -579,6 +580,7 @@ impl Center {
         }
     }
     pub fn show(&mut self, ctx: &Context) -> bool {
+        let bell = self.bell_rect.take();
         self.poll(ctx);
         if self.restart.is_some() {
             return true;
@@ -744,9 +746,12 @@ impl Center {
                 }
             });
         if self.open
-            && !std::mem::take(&mut self.just_opened)
-            && panel.response.clicked_elsewhere()
-            && ctx.input(|i| i.pointer.primary_clicked())
+            && ctx.input(|i| {
+                i.events.iter().any(|e|matches!(e,
+                Event::PointerButton{pressed:true,pos,..} if !panel.response.rect.contains(*pos)
+                    && !bell.is_some_and(|r|r.contains(*pos))
+            ))
+            })
         {
             close = true;
         }
@@ -811,6 +816,35 @@ mod tests {
             assert!(c.work.is_none());
             assert_eq!(c.restart.is_some(), success);
         }
+    }
+    #[test]
+    fn history_dismisses_on_outside_press_even_without_a_click_target() {
+        let mut c = Center::default();
+        c.toggle();
+        let ctx = Context::default();
+        let mut frame = |at: Option<Pos2>| {
+            let mut input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(880., 600.))),
+                ..Default::default()
+            };
+            if let Some(pos) = at {
+                input.events.push(Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            let _ = ctx.run(input, |ctx| {
+                c.bell_rect = Some(Rect::from_min_size(pos2(0., 450.), vec2(130., 32.)));
+                c.show(ctx);
+            });
+            c.open
+        };
+        assert!(frame(None));
+        assert!(frame(Some(pos2(20., 462.))));
+        assert!(frame(Some(pos2(650., 570.))));
+        assert!(!frame(Some(pos2(410., 230.))));
     }
     #[test]
     fn history_is_bounded_and_status_changes_do_not_hide_errors() {

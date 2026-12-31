@@ -299,6 +299,7 @@ impl Drop for Engine {
         self.bridge.take();
         self.app.save_session(true);
         self.app.session.preview.stop();
+        self.app.session.matrix.stop();
         self.app.mix.release();
         self.app.stop_output();
         self.app.mic_output.take();

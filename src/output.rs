@@ -21,6 +21,7 @@ pub enum MicChannel {
 
 unsafe extern "C" {
     fn pw_init(argc: *mut i32, argv: *mut *mut *mut c_char);
+    fn msd_mirror_open(args: *const c_char, name: *const c_char) -> *mut c_void;
     fn msd_memfd() -> i32;
     fn msd_open(
         args: *const c_char,
@@ -37,7 +38,7 @@ unsafe extern "C" {
 }
 struct Filter {
     handle: NonNull<c_void>,
-    _module: File,
+    _module: Option<File>,
 }
 impl Drop for Filter {
     fn drop(&mut self) {
@@ -45,6 +46,73 @@ impl Drop for Filter {
         unsafe { msd_close(self.handle.as_ptr()) }
     }
 }
+fn init_pipewire() {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| unsafe { pw_init(std::ptr::null_mut(), std::ptr::null_mut()) });
+}
+
+pub struct Mirror {
+    name: String,
+    _filter: Filter,
+}
+
+impl Mirror {
+    pub fn new(targets: &[String], id: u64) -> Result<Self, String> {
+        let pid = std::process::id();
+        let prefix = format!("faderq.bus.{pid}.");
+        let mut rules = String::new();
+        for (i, target) in targets.iter().enumerate() {
+            // Only exact node names emitted by Output::bus in this process.
+            let valid = target
+                .strip_prefix(&prefix)
+                .and_then(|n| n.parse::<u64>().ok())
+                .is_some_and(|n| target == &format!("{prefix}{n}"));
+            if !valid || targets[..i].contains(target) {
+                return Err("Invalid or duplicate FaderQ bus".into());
+            }
+            rules.push_str(&format!(
+                r#"
+                {{
+                    matches = [ {{ media.class = Audio/Sink node.name = "{target}" }} ]
+                    actions = {{ create-stream = {{ target.object = "{target}" }} }}
+                }}"#
+            ));
+        }
+        if targets.len() < 2 {
+            return Err("Mirroring requires at least two buses".into());
+        }
+        let name = format!("faderq.mirror.{pid}.{id}");
+        let args = CString::new(format!(
+            r#"{{
+            combine.mode = sink
+            node.name = "{name}"
+            node.description = "FaderQ Mirror"
+            audio.position = [ FL FR ]
+            combine.props = {{ priority.session = 1 }}
+            stream.props = {{ media.role = Filter node.dont-fallback = true stream.dont-remix = true }}
+            stream.rules = [ {rules} ]
+        }}"#
+        ))
+        .unwrap();
+        let key = CString::new(name.as_str()).unwrap();
+        init_pipewire();
+        // The private context owns the combine module and all of its streams.
+        let handle = NonNull::new(unsafe { msd_mirror_open(args.as_ptr(), key.as_ptr()) })
+            .ok_or("PipeWire combine-stream unavailable")?;
+        Ok(Self {
+            name,
+            _filter: Filter {
+                handle,
+                _module: None,
+            },
+        })
+    }
+
+    pub fn node_name(&self) -> &str {
+        &self.name
+    }
+}
+
 fn config(name: &str, source: Option<&str>, sink: Option<&str>, path: &str) -> String {
     let processor = if source.is_some() {
         "msd_mic"
@@ -207,6 +275,22 @@ impl Output {
     pub fn mic_name(&self) -> &str {
         self.name.strip_suffix(".in").unwrap_or(&self.name)
     }
+    pub fn node_name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn bus(settings: &Settings, sink: &str, id: u64) -> Result<Self, String> {
+        if crate::pulse::processor_node(sink)
+            || sink.ends_with(".monitor")
+            || sink == "auto_null"
+            || sink.parse::<u64>().is_ok()
+        {
+            return Err("Expected an external output device".into());
+        }
+        let name = format!("faderq.bus.{}.{id}", std::process::id());
+        Self::spawn_named(settings, None, Some(sink), MicChannel::Stereo, name)
+    }
+
     pub fn routed(settings: &Settings) -> Result<Self, String> {
         let original = crate::routing::output_target()?;
         let mut out = Self::spawn(settings, None, Some(&original), MicChannel::Stereo)?;
@@ -245,6 +329,20 @@ impl Output {
         sink: Option<&str>,
         channel: MicChannel,
     ) -> Result<Self, String> {
+        let name = format!(
+            "faderq.{}.{}",
+            if source.is_some() { "mic" } else { "eq" },
+            std::process::id()
+        );
+        Self::spawn_named(settings, source, sink, channel, name)
+    }
+    fn spawn_named(
+        settings: &Settings,
+        source: Option<&str>,
+        sink: Option<&str>,
+        channel: MicChannel,
+        name: String,
+    ) -> Result<Self, String> {
         for id in source.into_iter().chain(sink) {
             if id.is_empty()
                 || !id
@@ -254,13 +352,7 @@ impl Output {
                 return Err("Unsupported device name".into());
             }
         }
-        let name = format!(
-            "faderq.{}.{}",
-            if source.is_some() { "mic" } else { "eq" },
-            std::process::id()
-        );
-        static INIT: std::sync::Once = std::sync::Once::new();
-        INIT.call_once(|| unsafe { pw_init(std::ptr::null_mut(), std::ptr::null_mut()) });
+        init_pipewire();
         let fd = unsafe { msd_memfd() };
         if fd < 0 {
             return Err(std::io::Error::last_os_error().to_string());
@@ -284,7 +376,7 @@ impl Output {
                 msd_open(args.as_ptr(), key.as_ptr(), path.as_ptr(), MAX_BANDS)
             })
             .ok_or("PipeWire DSP unavailable. Check filter-chain and RNNoise.")?,
-            _module: file,
+            _module: Some(file),
         };
         let mut out = Self {
             routes: None,

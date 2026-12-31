@@ -47,3 +47,9 @@ cargo test --locked --offline isolated_signal -- --ignored --nocapture
 cargo test --locked --offline isolated_meters -- --ignored --nocapture
 cargo test --locked --offline isolated_preview -- --ignored
 cargo test --locked --offline isolated_dual_mono -- --ignored --nocapture
+pactl load-module module-null-sink sink_name=MSD_Alt
+sleep .4
+pactl set-default-sink MSD_Test
+sleep .2
+cargo test --locked --offline isolated_matrix -- --ignored --nocapture
+cargo test --locked --offline isolated_capture_routes -- --ignored --nocapture

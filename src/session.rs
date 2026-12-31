@@ -112,6 +112,7 @@ impl Snapshot {
     }
 }
 pub struct Session {
+    pub matrix: crate::matrix::Manager,
     pub notices: crate::notices::Center,
     pub mic_fx: bool,
     pub mic_channel: crate::output::MicChannel,
@@ -139,6 +140,7 @@ pub struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self {
+            matrix: Default::default(),
             mic_fx: false,
             mic_channel: Default::default(),
             prefs: Preferences::default(),
@@ -286,6 +288,17 @@ impl App {
         self.refresh_profiles()?;
         self.activate(&name, true)
     }
+    pub(crate) fn output_profile(&self, name: &str) -> Result<Settings, String> {
+        let db = self.session.db.as_ref().ok_or("Profiles unavailable")?;
+        let data: String = db
+            .query_row("SELECT state FROM profiles WHERE name=?1", [name], |r| {
+                r.get(0)
+            })
+            .map_err(err)?;
+        let saved = decode_profile(&data).map_err(err)?;
+        check(&saved)?;
+        Ok(saved.eq)
+    }
     fn refresh_profiles(&mut self) -> Result<(), String> {
         let db = self.session.db.as_ref().ok_or("Profiles unavailable")?;
         self.session.profiles = db
@@ -311,6 +324,7 @@ impl App {
             saved.prefs = self.session.prefs.clone();
             saved.prefs.auto_eq = enabled;
             write(db, name, &saved, false)?;
+            self.session.matrix.stop();
             self.mix.release();
         }
         self.session.active = name.into();
@@ -423,7 +437,37 @@ impl App {
             }
             _ => return Err("Switch profiles before deleting this one.".into()),
         }
+        let reference_change = match action {
+            "Rename" if name != self.session.active => Some((self.session.active.as_str(), name)),
+            "Delete" => Some((name, "")), // Removing the key would select Live instead of Direct.
+            _ => None,
+        };
+        if let Some((old, new)) = reference_change {
+            // Patch only matching outputs. Output keys are arbitrary strings, not JSON paths.
+            tx.execute(
+                "UPDATE profiles SET state=json_replace(state, '$.mix.matrix.profiles',
+                    json_patch(json_extract(state, '$.mix.matrix.profiles'), (
+                        SELECT json_group_object(key, ?2)
+                        FROM json_each(state, '$.mix.matrix.profiles') WHERE value=?1
+                    )))
+                 WHERE json_type(state, '$.mix.matrix.profiles')='object'
+                   AND EXISTS (SELECT 1 FROM json_each(state, '$.mix.matrix.profiles') WHERE value=?1)",
+                [old, new],
+            )
+            .map_err(err)?;
+        }
         tx.commit().map_err(err)?;
+        if let Some((old, new)) = reference_change {
+            for mix in std::iter::once(&mut self.mix.state)
+                .chain(self.session.last.as_mut().map(|saved| &mut saved.mix))
+            {
+                for profile in mix.matrix.profiles.values_mut() {
+                    if profile == old {
+                        new.clone_into(profile);
+                    }
+                }
+            }
+        }
         if action == "New" {
             self.activate(name, false)?;
         }
@@ -603,6 +647,108 @@ mod tests {
     }
 
     #[test]
+    fn matrix_profile_references_follow_rename_and_become_direct_on_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app();
+        app.session.db = Some(open_db(dir.path(), Snapshot::from_app(&app)).unwrap());
+        let mut expected = std::collections::BTreeMap::from([
+            ("out.1".to_owned(), "Target".to_owned()),
+            ("out[2]".to_owned(), "Target".to_owned()),
+            ("direct".to_owned(), String::new()),
+            ("other".to_owned(), "Default".to_owned()),
+        ]);
+        app.mix.state.matrix.profiles = expected.clone();
+        app.edit_profile("Duplicate", "Target").unwrap();
+        app.edit_profile("Duplicate", "Saved").unwrap();
+        app.switch_profile("Target").unwrap();
+        let db = app.session.db.as_ref().unwrap();
+        db.execute_batch(
+            r#"UPDATE profiles SET state=json_set(state,'$.future','Target') WHERE name='Saved';
+             INSERT INTO profiles VALUES('Legacy','{  "extra": 42 }');"#,
+        )
+        .unwrap();
+        for (action, name, replacement) in
+            [("Rename", "Studio", "Studio"), ("Delete", "Studio", "")]
+        {
+            if action == "Delete" {
+                app.switch_profile("Default").unwrap();
+            }
+            app.edit_profile(action, name).unwrap();
+            for key in ["out.1", "out[2]"] {
+                replacement.clone_into(expected.get_mut(key).unwrap());
+            }
+            assert_eq!(app.mix.state.matrix.profiles, expected);
+            assert_eq!(
+                app.session.last.as_ref().unwrap().mix.matrix.profiles,
+                expected
+            );
+            let db = app.session.db.as_ref().unwrap();
+            for profile in ["Default", "Saved", &app.session.active] {
+                let state: String = db
+                    .query_row(
+                        "SELECT state FROM profiles WHERE name=?1",
+                        [profile],
+                        |row| row.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    decode_profile(&state).unwrap().mix.matrix.profiles,
+                    expected
+                );
+                if profile == "Saved" {
+                    assert_eq!(
+                        serde_json::from_str::<serde_json::Value>(&state).unwrap()["future"],
+                        "Target"
+                    );
+                }
+            }
+            let legacy: String = db
+                .query_row(
+                    "SELECT state FROM profiles WHERE name='Legacy'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(legacy, r#"{  "extra": 42 }"#);
+        }
+    }
+
+    #[test]
+    fn matrix_profile_reference_failure_rolls_back_profile_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app();
+        app.mix
+            .state
+            .matrix
+            .profiles
+            .insert("out".into(), "Default".into());
+        app.session.db = Some(open_db(dir.path(), Snapshot::from_app(&app)).unwrap());
+        app.persist().unwrap();
+        app.session
+            .db
+            .as_ref()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reject_update BEFORE UPDATE OF state ON profiles
+             BEGIN SELECT RAISE(ABORT, 'blocked'); END;",
+            )
+            .unwrap();
+        assert!(
+            app.edit_profile("Rename", "Studio")
+                .unwrap_err()
+                .contains("blocked")
+        );
+        assert_eq!(app.session.active, "Default");
+        assert_eq!(app.mix.state.matrix.profiles["out"], "Default");
+        assert_eq!(
+            app.session.last.as_ref().unwrap().mix.matrix.profiles["out"],
+            "Default"
+        );
+        assert!(app.output_profile("Default").is_ok());
+        assert!(app.output_profile("Studio").is_err());
+    }
+
+    #[test]
     fn background_faders_take_over_immediately_and_profile_survives_restart() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = test_app();
@@ -774,14 +920,15 @@ mod tests {
     }
 
     #[test]
-    fn original_bands_survive_legacy_import_and_custom_recall() {
+    fn legacy_protection_does_not_block_deletion_after_custom_recall() {
         let mut app = test_app();
         app.eq.add_band(99., 1.);
         app.mic.add_band(99., 1.);
         app.mic.select_preset(&zoom::PRESETS, Some(0));
         let mut json = serde_json::to_value(Snapshot::from_app(&app)).unwrap();
         for key in ["eq", "mic", "eq_custom", "mic_custom"] {
-            json[key].as_object_mut().unwrap().remove("original");
+            json[key]["original"] =
+                serde_json::json!([true, true, true, true, true, true, true, true]);
         }
         let saved = decode_profile(&json.to_string()).unwrap();
         let dir = tempfile::tempdir().unwrap();
@@ -791,8 +938,9 @@ mod tests {
         for eq in [&mut app.eq, &mut app.mic] {
             let extra = eq.settings.bands.iter().position(|b| b.hz == 99.).unwrap();
             assert!(eq.remove_band(extra));
-            eq.bind(0, None);
-            assert!(!eq.remove_band(0));
+            assert!(eq.remove_band(0));
+            assert_eq!(eq.slot(Some(0)), None);
+            assert_eq!(eq.slot(Some(1)), Some(0));
         }
     }
 
@@ -803,12 +951,10 @@ mod tests {
         let band = saved.eq.bands[0];
         let max = crate::eq::MAX_BANDS;
         saved.eq.bands.clear();
-        saved.eq.original.clear();
         saved.eq.faders = Some(vec![]);
         saved.eq_custom.bands = Some(vec![band; 2]);
         saved.eq_custom.faders = Some(vec![Some(3), None]);
         saved.mic.bands = vec![band; max];
-        saved.mic.original.resize(max, false);
         let mut map = vec![None; max];
         map[max - 1] = Some(2);
         saved.mic.faders = Some(map);

@@ -8,6 +8,7 @@ pub enum Icon {
     Mixer,
     Mic,
     Effects,
+    Routing,
     Collapse,
     Expand,
     Sun,
@@ -40,6 +41,13 @@ pub fn draw(p: &Painter, center: Pos2, icon: Icon, s: f32, color: Color32) {
         p.circle_stroke(v, r * u, pen);
     };
     match icon {
+        Icon::Routing => {
+            ring(at(4., 12.), 2.3);
+            for y in [5., 19.] {
+                ring(at(20., y), 2.3);
+                path(vec![at(6.3, 12.), at(10., 12.), at(14., y), at(17.7, y)]);
+            }
+        }
         Icon::Bell => {
             arc(12., 10., 6., 180., 360.);
             path(vec![

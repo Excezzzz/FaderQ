@@ -313,10 +313,9 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
 }
 
 #[test]
-fn secondary_click_preserves_unassigned_original_band() {
+fn secondary_click_removes_a_bound_factory_band() {
     let ctx = Context::default();
     let mut eq = eq::Eq::new(&[1000.]);
-    eq.bind(0, None);
     let mut point = Id::NULL;
     for pressed in [None, Some(true), Some(false)] {
         let mut input = RawInput::default();
@@ -344,8 +343,8 @@ fn secondary_click_preserves_unassigned_original_band() {
             });
         });
     }
-    assert_eq!(eq.settings.bands.len(), 1);
-    assert_eq!(eq.picked.len(), 2);
+    assert!(eq.settings.bands.is_empty());
+    assert_eq!(eq.picked.len(), 1);
     assert_eq!(eq.selected, 0);
 }
 
@@ -708,6 +707,100 @@ impl StripScroll {
     }
 }
 
+#[derive(Clone)]
+struct StripDrag {
+    bank: Id,
+    slot: usize,
+    label: String,
+}
+
+pub(crate) fn drag_header(response: &Response, bank: Id, slot: usize, label: &str) {
+    if response.drag_started_by(PointerButton::Primary) {
+        response.dnd_set_drag_payload(StripDrag {
+            bank,
+            slot,
+            label: label.into(),
+        });
+    }
+}
+pub(crate) fn midi_zone(ui: &Ui, rect: Rect, s: f32) {
+    let pal = crate::theme::palette(ui.ctx());
+    ui.painter()
+        .rect_filled(rect, 0., pal.accent.gamma_multiply(0.055));
+    ui.painter().hline(
+        rect.x_range(),
+        rect.top() + s,
+        Stroke::new(1.5 * s, pal.accent.gamma_multiply(0.65)),
+    );
+}
+impl StripLayout {
+    pub(crate) fn drop_strip(
+        &self,
+        ui: &Ui,
+        bank: Id,
+        scroll: &mut StripScroll,
+        s: f32,
+        allowed: impl Fn(usize, usize) -> bool,
+    ) -> Option<(usize, usize)> {
+        let ctx = ui.ctx();
+        let drag = DragAndDrop::payload::<StripDrag>(ctx)?;
+        if drag.bank != bank || drag.slot >= self.count {
+            return None;
+        }
+        let pos = ctx.pointer_interact_pos()?;
+        let pal = crate::theme::palette(ctx);
+        let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, bank));
+        let offset = (pos.x - self.viewport.left()) / self.width;
+        let dest = (offset + self.offset).floor() as usize;
+        let valid = self.viewport.contains(pos) && dest < self.count && allowed(drag.slot, dest);
+        if valid {
+            let rect = Rect::from_min_size(
+                self.viewport.min + vec2((dest as f32 - self.offset) * self.width, 0.),
+                vec2(self.width, self.viewport.height()),
+            )
+            .shrink(2. * s);
+            let p = painter.with_clip_rect(self.viewport);
+            p.rect_filled(rect, 5. * s, pal.accent.gamma_multiply(0.12));
+            p.rect_stroke(
+                rect,
+                5. * s,
+                Stroke::new(1.4 * s, pal.accent),
+                StrokeKind::Inside,
+            );
+        }
+        ctx.set_cursor_icon(if valid {
+            CursorIcon::Grabbing
+        } else {
+            CursorIcon::NotAllowed
+        });
+        let galley =
+            painter.layout_no_wrap(drag.label.clone(), FontId::proportional(14. * s), pal.bg);
+        let badge =
+            Rect::from_min_size(pos + vec2(12., 12.) * s, galley.size() + vec2(20., 10.) * s);
+        painter.rect_filled(badge, 5. * s, if valid { pal.accent } else { pal.muted });
+        painter.galley(badge.min + vec2(10., 5.) * s, galley, pal.bg);
+        if ctx.input(|i| i.pointer.primary_released()) {
+            DragAndDrop::take_payload::<StripDrag>(ctx);
+            return (valid && dest != drag.slot).then_some((drag.slot, dest));
+        }
+        if self.overflow() && self.viewport.contains(pos) {
+            let dir = if offset < 0.24 {
+                -1.
+            } else if offset > self.slots as f32 - 0.24 {
+                1.
+            } else {
+                0.
+            };
+            if dir != 0. {
+                scroll.offset = (self.offset + dir * ctx.input(|i| i.stable_dt.min(0.05)) * 5.)
+                    .clamp(0., (self.count - self.slots) as f32);
+                ctx.request_repaint();
+            }
+        }
+        None
+    }
+}
+
 pub(crate) struct StripLayout {
     pub width: f32,
     viewport: Rect,
@@ -844,6 +937,7 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
         Sense::hover(),
     );
     let p = ui.painter().clone();
+    let bank = ui.id().with("mix-drag");
     let m = &mut app.mix;
     // Use the free space between the Mixer heading and Sort auto in the title row.
     channel_toolbar(ui, m, r.min + vec2(124., -25.) * s, s);
@@ -923,13 +1017,37 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                 Stroke::new(s, pal.line),
             );
         }
+        if let Source::Device(Some(live)) = &app.source
+            && app
+                .transport
+                .midi
+                .fader_bound(&live.name, &app.profile, (!master).then_some(i))
+        {
+            midi_zone(ui, col, s);
+        }
         let select =
             Rect::from_center_size(pos2(x, r.top() + 23. * s), vec2(step - 56. * s, 36. * s));
-        if stereo {
+        let movable = !master && m.is_auto(i) && !m.strips[i].key.is_empty();
+        if stereo || movable {
             let press = ui
-                .interact(select, Id::new(("select-wheel", i)), Sense::click())
-                .on_hover_cursor(CursorIcon::PointingHand);
-            if press.clicked() {
+                .interact(
+                    select,
+                    Id::new(("select-wheel", i)),
+                    if movable {
+                        Sense::click_and_drag()
+                    } else {
+                        Sense::click()
+                    },
+                )
+                .on_hover_cursor(if movable {
+                    CursorIcon::Grab
+                } else {
+                    CursorIcon::PointingHand
+                });
+            if movable {
+                drag_header(&press, bank, i, m.strips[i].display_label());
+            }
+            if stereo && press.clicked() {
                 m.pan_target = if master || selected {
                     None
                 } else {
@@ -1320,11 +1438,14 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                 13. * s,
                 pal.muted,
             );
-            let current = m
-                .sinks
-                .iter()
-                .find(|dest| dest.destination == c.destination)
-                .map_or(tr("Mixed", "Разные"), |d| d.display_label());
+            let current = if m.state.matrix.sends.contains_key(&c.key) {
+                tr("I/O matrix", "Матрица")
+            } else {
+                m.sinks
+                    .iter()
+                    .find(|dest| dest.destination == c.destination)
+                    .map_or(tr("Mixed", "Разные"), |d| d.display_label())
+            };
             if let Some(item) = choose(ui, row(y + 30. * s), n + 1 + i, current, &m.sinks, None, s)
             {
                 route = Some((i, item.key));
@@ -1415,6 +1536,12 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
         if let Some(value) = pan {
             m.pan(i, value);
         }
+    }
+    let allowed: Vec<_> = (0..n).map(|i| m.is_auto(i)).collect();
+    if let Some((from, to)) =
+        layout.drop_strip(ui, bank, &mut m.scroll, s, |a, b| allowed[a] && allowed[b])
+    {
+        m.swap_auto(from, to);
     }
     if let Some((i, key)) = route {
         m.route(i, &key);

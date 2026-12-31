@@ -232,6 +232,10 @@ pub fn show(ctx: &Context, app: &mut App) {
                 settings(ui, app, s);
                 return;
             }
+            if app.mode == crate::Mode::Io {
+                crate::io_panel::show(ui, app, s);
+                return;
+            }
             if app.mode == crate::Mode::Effects {
                 crate::effects::show(ui, app, s);
                 return;
@@ -425,6 +429,12 @@ fn sidebar(ctx: &Context, app: &mut App, s: f32, width: f32) {
                     tr("Effects", "Эффекты"),
                     Icon::Effects,
                     K::F4,
+                ),
+                (
+                    Mode::Io,
+                    tr("Inputs / Outputs", "Входы / выходы"),
+                    Icon::Routing,
+                    K::F7,
                 ),
             ];
             let active = tabs

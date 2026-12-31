@@ -189,6 +189,30 @@ impl Learn {
         self.held.clear();
         self.blocked = None;
     }
+    #[cfg(target_os = "linux")]
+    pub fn fader_bound(
+        &self,
+        port: &str,
+        profile: &crate::midi::Profile,
+        slot: Option<usize>,
+    ) -> bool {
+        let device = crate::input::stable(port);
+        let mut mappings = self.config.mappings.iter().filter(|m| m.device == device);
+        if mappings
+            .clone()
+            .any(|m| m.control == Control::Fader && m.slot == slot)
+        {
+            return true;
+        }
+        let index = match slot {
+            Some(i) if Some(i) != profile.extra.master => Some(i),
+            None => profile.extra.master,
+            _ => None,
+        };
+        index
+            .and_then(|i| profile.controls.get(i))
+            .is_some_and(|(key, _)| !mappings.any(|m| m.key == *key))
+    }
     pub fn intercept(&mut self, port: &str, key: Key, event: Event) -> Option<Action> {
         let device = crate::input::stable(port);
         let release = matches!(event, Event::Release | Event::Absolute(0, _));
@@ -439,6 +463,23 @@ fn learned_bindings_are_device_specific_and_ignore_repeat_presses() {
             Some(Action::Block)
         ));
     }
+}
+#[cfg(target_os = "linux")]
+#[test]
+fn midi_zone_respects_connected_device_and_remapping() {
+    let mut learn = Learn::default();
+    let profile = crate::zoom::profile();
+    assert!(learn.fader_bound("R8", &profile, None));
+    assert!(!learn.fader_bound("R8", &profile, Some(8)));
+    learn.config.mappings.push(Mapping {
+        device: "R8".into(),
+        key: Key::Bend(1),
+        control: Control::Fader,
+        slot: Some(10),
+    });
+    assert!(learn.fader_bound("R8 24:1", &profile, Some(10)));
+    assert!(!learn.fader_bound("R8", &profile, Some(1)));
+    assert!(learn.fader_bound("Other", &profile, Some(1)));
 }
 #[test]
 fn relative_balance_and_fader_values() {

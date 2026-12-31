@@ -121,7 +121,7 @@ fn version_family(key: &str) -> &str {
 }
 
 impl Channel {
-    fn endpoint_key(&self) -> &str {
+    pub(crate) fn endpoint_key(&self) -> &str {
         self.live_key.as_deref().unwrap_or(&self.key)
     }
 
@@ -140,6 +140,8 @@ impl Channel {
 }
 #[derive(Default, Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct MixState {
+    #[serde(default)]
+    pub matrix: crate::matrix::Matrix,
     // Unknown provenance in older profiles means a reserved manual binding.
     // Track application keys so moving a strip also moves its assignment mode.
     #[serde(default)]
@@ -420,6 +422,23 @@ impl Mixer {
         (0..self.channel_count())
             .find(|&i| !key.is_empty() && self.strips[i].key == key && !self.is_auto(i))
     }
+    pub fn swap_auto(&mut self, from: usize, to: usize) {
+        if from == to
+            || !self.is_auto(from)
+            || !self.is_auto(to)
+            || self.strips[from].key.is_empty()
+        {
+            return;
+        }
+        self.invalidate_read();
+        self.strips.swap(from, to);
+        for i in [from, to] {
+            self.strips[i].picked = false;
+            if !self.strips[i].key.is_empty() {
+                self.set_auto(i, false);
+            }
+        }
+    }
     pub fn assign(&mut self, i: usize, mut ch: Channel) {
         if i >= self.strips.len()
             || (i < self.channel_count()
@@ -564,6 +583,7 @@ impl Mixer {
         self.apps = channels(streams, false);
         self.match_locked_builds();
         self.sinks = channels(sinks, true);
+        self.sinks.retain(|s| !crate::matrix::internal(&s.key));
         let master = self.strips.len() - 1;
         if let Some(key) = default_sink
             && self.strips[master].key.is_empty()
@@ -886,12 +906,29 @@ impl Mixer {
         }
     }
     pub fn route(&mut self, i: usize, destination: &str) {
-        if !self.live || i + 1 >= self.strips.len() {
+        if i >= self.channel_count() || self.strips[i].key.is_empty() {
+            return;
+        }
+        if !pulse::processor_node(destination)
+            && let Some(sink) = self.sinks.iter().find(|c| c.key == destination)
+        {
+            self.state
+                .matrix
+                .labels
+                .insert(destination.into(), sink.display_label().into());
+            self.state
+                .matrix
+                .sends
+                .insert(self.strips[i].key.clone(), [destination.to_owned()].into());
+            return;
+        }
+        if !self.live {
             return;
         }
         self.strips[i].picked = false;
         self.strips[i].pending = None;
         self.strips[i].pending_pan = None;
+        self.state.matrix.sends.remove(&self.strips[i].key);
         self.send(i, Change::Move(0, destination));
         self.refresh = None;
     }
@@ -1066,6 +1103,25 @@ mod tests {
         m.strips.iter().map(|ch| ch.key.as_str()).collect()
     }
 
+    #[test]
+    fn drag_swaps_pin_apps_and_never_displace_locks_or_master() {
+        let mut m = Mixer::new(8, false);
+        m.demo();
+        m.strips[0].picked = true;
+        m.route(0, "demo");
+        m.swap_auto(0, 1);
+        assert_eq!(m.locked_slot("Browser"), Some(1));
+        assert_eq!(m.locked_slot("Player"), Some(0));
+        assert!(!m.strips[1].picked);
+        assert!(m.state.matrix.sends["Browser"].contains("demo"));
+        m.swap_auto(2, 0);
+        m.swap_auto(2, 8);
+        m.swap_auto(2, 6);
+        assert_eq!(m.locked_slot("Voice chat"), Some(6));
+        assert!(m.is_auto(2));
+        assert_eq!(m.strips[8].key, "demo");
+        assert_eq!(m.strips[0].key, "Player");
+    }
     #[test]
     fn changing_count_keeps_master_and_pinned_apps() {
         let mut m = Mixer::new(1, false);

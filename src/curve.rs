@@ -270,6 +270,7 @@ pub fn graph(ui: &mut Ui, r: Rect, eq: &mut Eq, s: f32, fine: bool, spectrum: Op
             && !Popup::is_any_open(ui.ctx())
     });
     let mut remove = None;
+    let mut reveal = false;
     let last_click = id.with("last-point-click");
     if canvas.clicked() {
         ui.data_mut(|d| d.remove::<usize>(last_click));
@@ -291,7 +292,7 @@ pub fn graph(ui: &mut Ui, r: Rect, eq: &mut Eq, s: f32, fine: bool, spectrum: Op
             .on_hover_cursor(CursorIcon::Grab);
         let dragging = resp.dragged_by(PointerButton::Primary);
         if resp.clicked() || dragging {
-            eq.scroll.reveal(i);
+            reveal = true;
             eq.selected = i;
             eq.editor = true;
         }
@@ -320,7 +321,7 @@ pub fn graph(ui: &mut Ui, r: Rect, eq: &mut Eq, s: f32, fine: bool, spectrum: Op
             let scroll = ui.input(|v| v.raw_scroll_delta.y);
             if scroll != 0. {
                 b.q = (b.q * (scroll * 0.003).exp()).clamp(0.2, 10.);
-                eq.scroll.reveal(i);
+                reveal = true;
                 eq.selected = i;
                 eq.editor = true;
             }
@@ -333,6 +334,9 @@ pub fn graph(ui: &mut Ui, r: Rect, eq: &mut Eq, s: f32, fine: bool, spectrum: Op
             }
             ui.data_mut(|d| d.insert_temp(last_click, i));
         }
+    }
+    if reveal {
+        eq.reveal_selected();
     }
     let now = ui.input(|v| v.time);
     let append = add_button(ui, inspector, s, count < eq::MAX_BANDS);
@@ -469,7 +473,7 @@ fn editor(ui: &mut Ui, r: Rect, eq: &mut Eq, s: f32, fine: bool) {
     crate::theme::dropdown(&mut child, "hardware-fader", menu, s)
         .selected_text(RichText::new(caption(bound)).size(14. * s).color(pal.fg))
         .show_ui(&mut child, |ui| {
-            for slot in std::iter::once(None).chain((0..crate::zoom::FREQ.len()).map(Some)) {
+            for slot in std::iter::once(None).chain((0..eq::FADER_SLOTS).map(Some)) {
                 if ui.selectable_label(slot == bound, caption(slot)).clicked() {
                     if slot != bound {
                         eq.bind(i, slot);
@@ -481,6 +485,7 @@ fn editor(ui: &mut Ui, r: Rect, eq: &mut Eq, s: f32, fine: bool) {
     if crate::console::reset_action(ui, reset, "Reset band", tr("Reset band", "Сброс"), s) {
         eq.reset_channel(i);
     }
+    let number = eq.strip_index(i) + 1;
     let b = &mut eq.settings.bands[i];
     let power = Rect::from_center_size(r.left_center() + vec2(69. * s, 0.), vec2(110., 34.) * s);
     let toggle = ui
@@ -502,7 +507,7 @@ fn editor(ui: &mut Ui, r: Rect, eq: &mut Eq, s: f32, fine: bool) {
     p.text(
         power.left_center() + vec2(27. * s, 0.),
         Align2::LEFT_CENTER,
-        format!("{} {:02}", tr("Band", "Полоса"), i + 1),
+        format!("{} {number:02}", tr("Band", "Полоса")),
         FontId::proportional(15. * s),
         c,
     );
@@ -691,32 +696,63 @@ pub fn bank(ui: &mut Ui, r: Rect, app: &mut App, s: f32) {
     let mic = app.mode == Mode::Mic;
     let eq = if mic { &mut app.mic } else { &mut app.eq };
     let count = eq.settings.bands.len();
-    let p = ui.painter().clone();
     let id = ui.id().with(("eq-bank", mic, count));
+    let order = eq.strip_order();
+    let selected = order.iter().position(|v| *v == Some(eq.selected));
     let layout = eq.scroll.layout(
         ui,
         ui.id().with(("eq-scroll", mic)),
         r,
-        count,
-        Some(eq.selected),
+        order.len(),
+        selected,
         s,
     );
     let width = layout.width;
     let s = s.min(width / 112.).min(r.height() / 155.);
-    if count == 0 {
-        label(
-            &p,
-            pos2(r.left() + width / 2., r.center().y),
-            tr("No bands", "Нет полос"),
-            15. * s,
-            pal.muted,
-        );
-    }
     let direct = ui.input(|v| v.pointer.primary_down());
-    for (i, x, clip) in layout.columns(ui.clip_rect()) {
+    for (slot, x, clip) in layout.columns(ui.clip_rect()) {
         ui.set_clip_rect(clip);
         let p = ui.painter().clone();
-        let master = i == count;
+        let master = slot == order.len();
+        if let crate::Source::Device(Some(live)) = &app.source
+            && (master || slot < eq::FADER_SLOTS)
+            && app
+                .transport
+                .midi
+                .fader_bound(&live.name, &app.profile, (!master).then_some(slot))
+        {
+            crate::console::midi_zone(
+                ui,
+                Rect::from_center_size(pos2(x, r.center().y), vec2(width, r.height())),
+                s,
+            );
+        }
+        let i = if master {
+            count
+        } else if let Some(i) = order[slot] {
+            i
+        } else {
+            label(
+                &p,
+                pos2(x, r.top() + 14. * s),
+                format!("{} {}", tr("Fader", "Фейдер"), slot + 1),
+                14. * s,
+                pal.muted,
+            );
+            label(
+                &p,
+                pos2(x, r.top() + 39. * s),
+                tr("Free", "Свободен"),
+                12. * s,
+                pal.muted,
+            );
+            p.vline(
+                x,
+                r.top() + 65. * s..=r.bottom() - 50. * s,
+                Stroke::new(s, pal.line),
+            );
+            continue;
+        };
         let mut r = r;
         if !master && layout.overflow() {
             r.max.y -= 14. * s;
@@ -791,14 +827,15 @@ pub fn bank(ui: &mut Ui, r: Rect, app: &mut App, s: f32) {
         p.text(
             center,
             Align2::CENTER_CENTER,
-            name,
+            &name,
             FontId::proportional(16. * s),
             if sel { c } else { pal.fg },
         );
         if !master {
             let resp = ui
-                .interact(head, id.with(("band", i)), Sense::click())
-                .on_hover_cursor(CursorIcon::PointingHand);
+                .interact(head, id.with(("band", i)), Sense::click_and_drag())
+                .on_hover_cursor(CursorIcon::Grab);
+            crate::console::drag_header(&resp, id, slot, &name);
             if resp.clicked() {
                 eq.editor = !sel || !eq.editor;
                 eq.selected = i;
@@ -964,6 +1001,23 @@ pub fn bank(ui: &mut Ui, r: Rect, app: &mut App, s: f32) {
             if eq.picked[i] { c } else { pal.muted },
         );
     }
+    if let Some((from, to)) = layout.drop_strip(ui, id, &mut eq.scroll, s, |_, _| true)
+        && let Some(i) = order[from]
+    {
+        eq.selected = i;
+        if to < eq::FADER_SLOTS {
+            eq.bind(i, Some(to));
+        } else if let Some(j) = order[to] {
+            if from < eq::FADER_SLOTS {
+                eq.bind(j, Some(from));
+            } else {
+                eq.settings.bands.swap(i, j);
+                eq.selected = j;
+                eq.sync_bands();
+            }
+        }
+        eq.reveal_selected();
+    }
 }
 
 pub fn fader(p: &Painter, r: Rect, t: f32, base: f32, c: C, focus: f32, s: f32) {
@@ -1099,9 +1153,6 @@ mod tests {
         gesture(&ctx, &mut eq, Primary, at, at);
         gesture(&ctx, &mut eq, Secondary, at, away);
         assert_eq!(eq.settings.bands, [b]);
-        gesture(&ctx, &mut eq, Secondary, at, at);
-        assert_eq!(eq.settings.bands, [b]);
-        eq.bind(0, None);
         let out = gesture(&ctx, &mut eq, Secondary, at, at);
         assert!(eq.settings.bands.is_empty());
         let has_ring = |out: FullOutput| {

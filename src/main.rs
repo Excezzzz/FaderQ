@@ -8,6 +8,8 @@ compile_error!("FaderQ supports Linux and Windows.");
 mod audio;
 #[cfg(target_os = "linux")]
 mod calibrate;
+#[cfg(target_os = "linux")]
+mod capture_routes;
 mod color_picker;
 #[cfg(target_os = "linux")]
 mod console;
@@ -27,8 +29,12 @@ mod icons;
 mod identity;
 mod input;
 #[cfg(target_os = "linux")]
+mod io_panel;
+#[cfg(target_os = "linux")]
 mod jack;
 mod learn;
+#[cfg(target_os = "linux")]
+mod matrix;
 #[cfg(target_os = "linux")]
 mod meter;
 mod midi;
@@ -176,6 +182,7 @@ enum Mode {
     Mix,
     Mic,
     Effects,
+    Io,
 }
 #[cfg(target_os = "linux")]
 struct App {
@@ -248,7 +255,7 @@ impl App {
         };
         let mixer = self.session.unfocused
             || self.session.settings_open
-            || matches!(self.mode, Mode::Mix | Mode::Effects);
+            || matches!(self.mode, Mode::Mix | Mode::Effects | Mode::Io);
         let Source::Device(Some(live)) = &mut self.source else {
             return;
         };
@@ -370,12 +377,12 @@ impl App {
                 input::Action::Media(label) => {
                     self.transport.media(&self.session.prefs.bindings, label)
                 }
-                input::Action::Mute(i) if matches!(mode, Mode::Mix | Mode::Effects) => {
+                input::Action::Mute(i) if matches!(mode, Mode::Mix | Mode::Effects | Mode::Io) => {
                     toggle = Some(i)
                 }
                 input::Action::Nudge(i, v)
                     if i < self.mix.channel_count()
-                        && matches!(mode, Mode::Mix | Mode::Effects) =>
+                        && matches!(mode, Mode::Mix | Mode::Effects | Mode::Io) =>
                 {
                     if let Some(ch) = self.mix.strips.get(i) {
                         self.mix.pan(i, ch.pan + v)
@@ -383,7 +390,7 @@ impl App {
                 }
                 input::Action::Pan(i, v)
                     if i < self.mix.channel_count()
-                        && matches!(mode, Mode::Mix | Mode::Effects) =>
+                        && matches!(mode, Mode::Mix | Mode::Effects | Mode::Io) =>
                 {
                     if let Some(ch) = self.mix.strips.get(i)
                         && ch.stereo
@@ -400,7 +407,7 @@ impl App {
             Mode::Eq => eq::receive(&mut self.state, &mut self.eq, &self.profile, data),
             Mode::Mic => eq::receive(&mut self.state, &mut self.mic, &self.profile, data),
 
-            Mode::Mix | Mode::Effects => {
+            Mode::Mix | Mode::Effects | Mode::Io => {
                 let wheel = self.state.wheel;
                 let before = self.state.values.clone();
                 self.state.receive(&self.profile, data);
@@ -646,6 +653,9 @@ impl App {
     }
     fn sync_audio(&mut self, ctx: &egui::Context) {
         self.save_session(false);
+        if matches!(self.source, Source::Device(_)) {
+            self.sync_matrix();
+        }
         if let Some(output) = &mut self.mic_output {
             if let Err(e) = output.update_channel(&self.mic.settings, self.session.mic_channel) {
                 self.error = e;

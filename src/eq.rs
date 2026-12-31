@@ -15,6 +15,7 @@ pub(super) fn preset_label(name: &str) -> &str {
 }
 
 pub const MAX_BANDS: usize = 16;
+pub const FADER_SLOTS: usize = crate::mixer::DEFAULT_CHANNELS;
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Band {
@@ -98,8 +99,6 @@ impl Default for Fx {
 pub struct Settings {
     #[serde(default)]
     pub faders: Option<Vec<Option<usize>>>,
-    #[serde(default)]
-    pub original: Vec<bool>,
     pub bands: Vec<Band>,
     #[serde(default)]
     pub fx: Fx,
@@ -138,8 +137,6 @@ pub fn axis(hz: f32) -> f32 {
 pub struct Custom {
     #[serde(default)]
     pub faders: Option<Vec<Option<usize>>>,
-    #[serde(default)]
-    pub original: Vec<bool>,
     pub bands: Option<Vec<Band>>,
     pub fx: Option<Fx>,
 }
@@ -169,7 +166,6 @@ impl Eq {
             scroll: Default::default(),
             custom: Custom::default(),
             settings: Settings {
-                original: vec![true; defaults.len()],
                 bands: defaults.clone(),
                 faders: None,
                 fx: Fx::default(),
@@ -184,7 +180,6 @@ impl Eq {
     }
     pub fn flat(&self) -> Settings {
         Settings {
-            original: vec![true; self.defaults.len()],
             bands: self.defaults.clone(),
             faders: None,
             fx: Fx::default(),
@@ -217,7 +212,6 @@ impl Eq {
         let current = self.preset_index(presets);
         if let Some(i) = index {
             if current.is_none() {
-                self.custom.original.clone_from(&self.settings.original);
                 self.custom.bands = Some(self.settings.bands.clone());
                 self.custom.faders = self.settings.faders.clone();
             }
@@ -225,7 +219,6 @@ impl Eq {
         } else if current.is_some()
             && let Some(bands) = &self.custom.bands
         {
-            self.settings.original.clone_from(&self.custom.original);
             self.settings.bands.clone_from(bands);
             self.settings.faders = self.custom.faders.clone();
             self.sync_bands();
@@ -242,7 +235,7 @@ impl Eq {
         }
         if let Some(map) = &mut self.settings.faders {
             map.resize(n, None);
-            let mut used = [false; 8];
+            let mut used = [false; FADER_SLOTS];
             for v in map {
                 if let Some(slot) = *v {
                     if slot >= used.len() || used[slot] {
@@ -253,29 +246,33 @@ impl Eq {
                 }
             }
         }
-        if self.settings.original.len() != n {
-            // Legacy profiles have no provenance. Prefer factory frequencies,
-            // then mapped filters for originals that were dragged off frequency.
-            let mut candidates: Vec<_> = (0..n).collect();
-            candidates.sort_by_key(|&i| {
-                let factory = self
-                    .defaults
-                    .iter()
-                    .any(|b| b.hz == self.settings.bands[i].hz);
-                (!factory, self.fader(i).is_none())
-            });
-            self.settings.original = vec![false; n];
-            for i in candidates.into_iter().take(self.defaults.len()) {
-                self.settings.original[i] = true;
+    }
+    // Keep hardware positions stable even when the frequency-sorted graph changes.
+    // Unmapped bands follow the fixed bank. Master is drawn separately.
+    pub fn strip_order(&self) -> Vec<Option<usize>> {
+        let mut order = vec![None; FADER_SLOTS];
+        for i in 0..self.settings.bands.len() {
+            if let Some(slot) = self.fader(i) {
+                order[slot] = Some(i);
+            } else {
+                order.push(Some(i));
             }
         }
+        order
+    }
+    pub fn strip_index(&self, i: usize) -> usize {
+        self.fader(i)
+            .unwrap_or_else(|| FADER_SLOTS + (0..i).filter(|&j| self.fader(j).is_none()).count())
+    }
+    pub fn reveal_selected(&mut self) {
+        self.scroll.reveal(self.strip_index(self.selected));
     }
     pub fn fader(&self, i: usize) -> Option<usize> {
         if i >= self.settings.bands.len() {
             return None;
         }
         match &self.settings.faders {
-            None => (i < 8).then_some(i),
+            None => (i < FADER_SLOTS).then_some(i),
             Some(map) => map.get(i).copied().flatten(),
         }
     }
@@ -285,7 +282,7 @@ impl Eq {
             .collect()
     }
     pub fn bind(&mut self, i: usize, fader: Option<usize>) {
-        if i >= self.settings.bands.len() || fader.is_some_and(|f| f >= 8) {
+        if i >= self.settings.bands.len() || fader.is_some_and(|f| f >= FADER_SLOTS) {
             return;
         }
         let mut map = self.map();
@@ -311,9 +308,6 @@ impl Eq {
             q: 1.,
             enabled: true,
         };
-        if self.settings.original.len() != self.settings.bands.len() {
-            self.sync_bands();
-        }
         // A drag may have crossed existing bands. Reorder only on graph insertion,
         // keeping each hardware assignment attached to its original filter.
         let mut rows: Vec<_> = self
@@ -322,7 +316,7 @@ impl Eq {
             .iter()
             .copied()
             .enumerate()
-            .map(|(i, band)| (band, (self.fader(i), self.settings.original[i])))
+            .map(|(i, band)| (band, self.fader(i)))
             .collect();
         let index = if append {
             rows.len()
@@ -330,16 +324,15 @@ impl Eq {
             rows.sort_by(|a, b| a.0.hz.total_cmp(&b.0.hz));
             rows.partition_point(|(other, _)| other.hz <= band.hz)
         };
-        let free = (0usize..8)
-            .filter(|slot| !rows.iter().any(|(_, (f, _))| *f == Some(*slot)))
+        let free = (0usize..FADER_SLOTS)
+            .filter(|slot| !rows.iter().any(|(_, f)| *f == Some(*slot)))
             .min_by_key(|slot| slot.abs_diff(index));
-        rows.insert(index, (band, (free, false)));
-        let (bands, (map, original)) = rows.into_iter().unzip();
-        self.settings.original = original;
+        rows.insert(index, (band, free));
+        let (bands, map) = rows.into_iter().unzip();
         self.settings.bands = bands;
         self.settings.faders = Some(map);
         self.selected = index;
-        self.scroll.reveal(index);
+        self.reveal_selected();
         self.editor = true;
         self.sync_bands();
         true
@@ -368,16 +361,12 @@ impl Eq {
         self.insert_band(hz, 0., true)
     }
     pub fn remove_band(&mut self, i: usize) -> bool {
-        if i >= self.settings.bands.len()
-            || self.settings.original.get(i) != Some(&false)
-            || self.fader(i).is_some()
-        {
+        if i >= self.settings.bands.len() {
             return false;
         }
         let mut map = self.map();
         map.remove(i);
         self.settings.faders = Some(map);
-        self.settings.original.remove(i);
         self.settings.bands.remove(i);
         if self.selected > i {
             self.selected -= 1;
@@ -386,8 +375,12 @@ impl Eq {
         true
     }
     pub fn reset_channel(&mut self, i: usize) {
+        let default = self
+            .fader(i)
+            .and_then(|slot| self.defaults.get(slot))
+            .copied();
         if let Some(band) = self.settings.bands.get_mut(i) {
-            *band = self.defaults.get(i).copied().unwrap_or(Band {
+            *band = default.unwrap_or(Band {
                 hz: band.hz,
                 q: 1.,
                 gain: 0.,
@@ -407,7 +400,6 @@ impl Eq {
         }
     }
     pub fn preset(&mut self, values: &[f32]) {
-        self.settings.original = vec![true; self.defaults.len()];
         self.settings.bands.clone_from(&self.defaults);
         self.settings.faders = None;
         for (band, &gain) in self.settings.bands.iter_mut().zip(values) {
@@ -620,14 +612,10 @@ fn dynamic_mapping_survives_removal_and_custom_recall() {
     assert_eq!(e.fader(8), None);
     e.bind(8, Some(3));
     assert_eq!(e.fader(3), None);
-    assert!(!e.remove_band(3));
-    assert!(!e.remove_band(8));
     let custom = e.settings.clone();
     e.select_preset(&crate::zoom::PRESETS, Some(0));
     e.select_preset(&crate::zoom::PRESETS, None);
     assert_eq!(custom, e.settings);
-    assert!(!e.remove_band(3));
-    e.bind(8, None);
     assert!(e.remove_band(8));
     assert_eq!(e.slot(None), Some(8));
     for _ in 8..MAX_BANDS {
@@ -648,8 +636,6 @@ fn graph_insertion_restores_middle_slot_and_preserves_manual_assignments() {
     assert_eq!(e.fader(3), Some(3));
     assert_eq!(e.fader(0), Some(6));
     assert_eq!(e.fader(7), Some(0));
-    assert!(!e.remove_band(3));
-    assert!(!e.remove_band(4));
     assert_eq!(e.slot(None), Some(9));
     assert!(e.add_band(180., -1.));
     assert_eq!(e.selected, 3);
@@ -671,7 +657,7 @@ fn crossing_before_insertion_keeps_the_binding_on_each_frequency() {
 }
 
 #[test]
-fn identical_unbound_bands_keep_their_origin_across_sort_and_save() {
+fn identical_unbound_bands_can_both_be_removed_after_reload() {
     let mut eq = Eq::new(&crate::zoom::FREQ);
     eq.settings.bands[0].hz = 600.;
     assert!(eq.add_band(600., 0.));
@@ -682,7 +668,39 @@ fn identical_unbound_bands_keep_their_origin_across_sort_and_save() {
     let mut loaded = Eq::new(&crate::zoom::FREQ);
     loaded.settings = serde_json::from_str(&saved).unwrap();
     loaded.sync_bands();
-    assert!(!loaded.remove_band(extra - 1));
     assert!(loaded.remove_band(extra));
-    assert!(!loaded.remove_band(extra - 1));
+    assert!(loaded.remove_band(extra - 1));
+}
+
+#[test]
+fn empty_slots_survive_reordering_and_do_not_steal_master() {
+    let mut e = Eq::new(&crate::zoom::FREQ);
+    e.settings.master = 0.63;
+    e.bind(7, Some(4));
+    assert_eq!(e.strip_order()[4], Some(7));
+    assert!(e.remove_band(7));
+    assert_eq!(e.strip_order()[4], None);
+    assert_eq!(e.slot(Some(4)), None);
+    assert_eq!(e.slot(Some(7)), Some(4));
+    assert!(e.add_band(23., -3.));
+    assert_eq!(e.strip_order()[4], Some(0));
+    assert_eq!(e.settings.bands[e.slot(Some(7)).unwrap()].hz, 500.);
+    assert!(e.append_band());
+    assert_eq!(e.strip_order()[8], Some(8));
+    assert!(e.remove_band(0));
+    assert_eq!(e.strip_order()[4], None);
+    assert_eq!(e.fader(7), None);
+    assert_eq!(e.strip_order()[8], Some(7));
+    for (slot, i) in e.strip_order().into_iter().enumerate() {
+        if let Some(i) = i {
+            assert_eq!(e.strip_index(i), slot);
+        }
+    }
+    while e.remove_band(0) {}
+    assert_eq!(e.strip_order(), [None; FADER_SLOTS]);
+    assert_eq!(e.slot(None), Some(0));
+    assert_eq!(e.target(0), 0.63);
+    assert!(e.append_band());
+    assert_eq!(e.slot(Some(0)), Some(0));
+    assert_eq!(e.slot(None), Some(1));
 }

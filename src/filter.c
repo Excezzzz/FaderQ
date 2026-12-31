@@ -109,6 +109,41 @@ bool msd_fade_out(struct filter *f) {
     return f->return_dry();
 }
 
+static struct filter *start_module(struct filter *f, const char *module,
+                                   const char *args, const char *name) {
+    f->name = strdup(name);
+    f->loop = pw_thread_loop_new("msd-filter", NULL);
+    if (!f->name || !f->loop) goto fail;
+    f->context = pw_context_new(pw_thread_loop_get_loop(f->loop), NULL, 0);
+    if (!f->context) goto fail;
+    f->core = pw_context_connect(f->context, NULL, 0);
+    if (!f->core) goto fail;
+    pw_core_add_listener(f->core, &f->core_listener, &core_events, f);
+    f->registry = pw_core_get_registry(f->core, PW_VERSION_REGISTRY, 0);
+    if (!f->registry) goto fail;
+    pw_registry_add_listener(f->registry, &f->registry_listener, &registry_events, f);
+    if (!pw_context_load_module(f->context, module, args, NULL)) goto fail;
+    if (pw_thread_loop_start(f->loop) < 0) goto fail;
+    f->running = true;
+    pw_thread_loop_lock(f->loop);
+    struct timespec deadline;
+    pw_thread_loop_get_time(f->loop, &deadline, SPA_NSEC_PER_SEC);
+    while (!f->node && !f->stopped)
+        if (pw_thread_loop_timed_wait_full(f->loop, &deadline) < 0) break;
+    bool ready = f->node && !f->stopped;
+    pw_thread_loop_unlock(f->loop);
+    if (ready) return f;
+fail:
+    msd_close(f);
+    return NULL;
+}
+
+struct filter *msd_mirror_open(const char *args, const char *name) {
+    struct filter *f = calloc(1, sizeof(*f));
+    if (!f) return NULL;
+    return start_module(f, "libpipewire-module-combine-stream", args, name);
+}
+
 struct filter *msd_open(const char *args, const char *name, const char *path, size_t bands) {
     struct filter *f = calloc(1, sizeof(*f));
     if (!f) return NULL;
@@ -125,28 +160,7 @@ struct filter *msd_open(const char *args, const char *name, const char *path, si
     f->publish = dlsym(f->module, "msd_publish");
     f->latest = calloc(f->count, sizeof(float));
     if (!f->controls || !f->publish || !f->latest) goto fail;
-    f->name = strdup(name);
-    f->loop = pw_thread_loop_new("msd-filter", NULL);
-    if (!f->name || !f->loop) goto fail;
-    f->context = pw_context_new(pw_thread_loop_get_loop(f->loop), NULL, 0);
-    if (!f->context) goto fail;
-    f->core = pw_context_connect(f->context, NULL, 0);
-    if (!f->core) goto fail;
-    pw_core_add_listener(f->core, &f->core_listener, &core_events, f);
-    f->registry = pw_core_get_registry(f->core, PW_VERSION_REGISTRY, 0);
-    if (!f->registry) goto fail;
-    pw_registry_add_listener(f->registry, &f->registry_listener, &registry_events, f);
-    if (!pw_context_load_module(f->context, "libpipewire-module-filter-chain", args, NULL)) goto fail;
-    if (pw_thread_loop_start(f->loop) < 0) goto fail;
-    f->running = true;
-    pw_thread_loop_lock(f->loop);
-    struct timespec deadline;
-    pw_thread_loop_get_time(f->loop, &deadline, SPA_NSEC_PER_SEC);
-    while (!f->node && !f->stopped)
-        if (pw_thread_loop_timed_wait_full(f->loop, &deadline) < 0) break;
-    bool ready = f->node && !f->stopped;
-    pw_thread_loop_unlock(f->loop);
-    if (ready) return f;
+    return start_module(f, "libpipewire-module-filter-chain", args, name);
 fail:
     msd_close(f);
     return NULL;

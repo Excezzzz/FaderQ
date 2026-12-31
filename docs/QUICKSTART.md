@@ -24,12 +24,16 @@ On first launch, **Processing** starts flat. FaderQ EQ becomes the temporary sys
 
 | Screen | Controls |
 |---|---|
-| F1 · Equalizer | Drag a point to set frequency and gain. Select a point to edit Frequency, Gain and Q below the graph. Drag a slider horizontally or scroll over it. Hold Shift for fine adjustments. Click a value to type it. Scroll over a graph point to change Q. Click empty space to add a point or use + to append a band. Right-click an added, unassigned point to delete it. Original points stay in place. Click the band label to disable a point without removing it. Assign a fader in the band editor. Up to 16 bands are available per EQ. |
+| F1 · Equalizer | Drag a point to set frequency and gain. Select a point to edit Frequency, Gain and Q below the graph. Drag a slider horizontally or scroll over it. Hold Shift for fine adjustments. Click a value to type it. Scroll over a graph point to change Q. Click empty space to add a point or use + to append a band. Right-click any point to delete it. Faders 1–8 keep their positions and Master stays on the right. A new point takes a free fader when available. Scroll past the hardware bank to edit unassigned bands with the mouse. Click the band label to disable a point without removing it. Assign a fader in the band editor. Up to 16 bands are available per EQ. |
 | F2 · Mixer | Select an app at the top of a channel, drag the fader and choose a destination under Route to. EQ routes through FaderQ EQ. Use the channel menu to restore level, pan and mute to their values before your first edit in this session or to unassign an app. |
 | F3 · Microphone | Choose the source. Test records four seconds after EQ in memory and plays it back once. Turn Input on and select FaderQ Mic in your communication or recording app. |
 | F4 · Effects | Switch between the output and microphone chains. F6 also opens this screen. |
 | F5 · Settings | Configure startup, profiles, audio devices and MIDI bindings. |
+| **F7 · Inputs / Outputs** | Choose playback devices, output profiles and microphone inputs per application on Linux. |
 | Settings → Diagnostics | Inspect controller positions and the event log. While focused, this page only observes incoming MIDI. |
+
+
+**Drag assignments** by the channel number or EQ frequency label. Drop on a free position to move or on another assignment to swap. Moving apps pins them to their new channels. Unlock a pinned channel before moving it again. The accent stripe marks faders mapped to the connected MIDI device. Master stays on the right.
 
 Click a gain, volume or pan readout to reset that value alone. Double-click a band fader to reset gain only. Right-click the fader to reset frequency, gain, Q and enabled state together. Double-click Master to return to 100%. Bypass fades out EQ, headroom compensation and effects over 75 ms while keeping Master and Mute. Processing off also fades the output Master back to unity. Mute stays in force on routed streams. Quitting releases the routes. The first connection, a change of playback device or quitting can interrupt the signal. Mute silences the selected processing path.
 
@@ -48,6 +52,16 @@ An automatic channel remembers its last app and shows Available when the app clo
 The sidebar button or Ctrl+B switches between compact and labeled navigation. Enable Reduce motion in Settings to skip the transition. L and R show the final mix in dBFS. The Microphone screen shows MIC IN and POST FX instead.
 
 Application strips use a tapered scale from silence to +12 dB. The 0 dB mark is at 76% of travel, matching the approximate position on the Zoom R8 panel. Above unity the stream can clip. Double-click to return to unity. Scroll over a fader in 0.5 dB steps or hold Shift for 0.1 dB. The hardware Master tops out at 0 dB. The horizontal L/R control balances paired channels. Double-click it to center. Mono streams have no stereo balance control.
+
+## Inputs / Outputs on Linux
+
+Open **F7**. Read down an app column and click a square in a device row. **System** releases FaderQ’s assignment and restores the previous route when available. Settings are saved in the current profile.
+
+- **Outputs** can send the same app to headphones and speakers together. Each device mixes all apps sent to it before processing. Choose **Live EQ** for current playback settings, **Direct** for dry sound, or a saved profile for its playback EQ, effects, mute and master level. The active profile follows live edits. Deleting a referenced profile switches its outputs to Direct.
+- **Inputs** lists apps while they have a microphone stream open. Select one source per app. Turn on microphone processing to make **FaderQ Mic** available. Monitor streams are excluded. FaderQ does not open an app’s microphone for it.
+
+Routing follows the application identity reported by PipeWire’s PulseAudio server. Apps sharing one identity share a route. A new stream may briefly use its original device before detection. If a device disconnects, system fallback may be audible. This feature does not isolate private audio. Separate hardware clocks and Bluetooth buffering can produce different delays.
+
 
 ## Profiles
 

@@ -100,6 +100,7 @@ pub enum Change<'a> {
     Default(&'a str),
     DefaultSource(&'a str),
     Move(u32, &'a str),
+    MoveRecording(u32, &'a str),
     Mute(bool),
     Mix(Option<f32>, Option<f32>),
     #[cfg(test)]
@@ -252,53 +253,102 @@ pub fn sources() -> Result<Vec<(String, String)>, String> {
         .collect())
 }
 pub fn recording_devices() -> Result<Vec<(String, String)>, String> {
+    Ok(indexed_sources()?
+        .into_iter()
+        .map(|(_, key, label)| (key, label))
+        .collect())
+}
+pub fn indexed_sources() -> Result<Vec<(u32, String, String)>, String> {
     query!(
         get_source_info_list,
         v,
         v.name
             .as_deref()
             .filter(|name| v.monitor_of_sink.is_none() && !name.ends_with(".monitor"))
-            .map(|name| (name.into(), v.description.as_deref().unwrap_or(name).into()))
+            .map(|name| (
+                v.index,
+                name.into(),
+                v.description.as_deref().unwrap_or(name).into()
+            ))
     )
 }
+fn app_identity(props: &pa::proplist::Proplist, recording: bool) -> Option<(String, String)> {
+    let prop = |key| props.get_str(key).filter(|s| !s.trim().is_empty());
+    let bridge = !recording && prop("node.name").is_some_and(|s| s.starts_with("fq-jack-out-"));
+    prop("application.name")
+        .or_else(|| prop("application.process.binary"))
+        .or_else(|| prop("node.description"))
+        .or_else(|| prop("node.name"))
+        .or_else(|| prop("media.name"))
+        .and_then(|label| {
+            let key = prop("application.id")
+                .or_else(|| prop("application.process.binary"))
+                .unwrap_or_else(|| label.clone());
+            if key == "pipewire"
+                || label.starts_with("FaderQ")
+                || label.starts_with("MidiSoundDeck")
+                || prop("node.name").as_deref().is_some_and(processor_node)
+                || (!bridge && prop("node.link-group").is_some())
+                || prop("stream.capture.sink").as_deref() == Some("true")
+                || prop("media.role").is_some_and(|s| s.eq_ignore_ascii_case("filter"))
+            {
+                return None;
+            }
+
+            if recording
+                && (prop("application.process.id").and_then(|id| id.parse().ok())
+                    == Some(std::process::id())
+                    || prop("application.process.binary")
+                        .is_some_and(|s| matches!(s.as_str(), "faderq" | "midisounddeck"))
+                    || prop("media.role").is_some_and(|s| s.eq_ignore_ascii_case("monitor"))
+                    || prop("node.name").is_some_and(|s| s.starts_with("fq-jack-")))
+            {
+                return None;
+            }
+            Some((key, label))
+        })
+}
+
+pub struct Recording {
+    pub index: u32,
+    pub serial: u64,
+    pub source: u32,
+    pub key: String,
+    pub label: String,
+}
+
+pub fn recordings() -> Result<Vec<Recording>, String> {
+    query!(get_source_output_info_list, v, {
+        app_identity(&v.proplist, true).and_then(|(key, label)| {
+            Some(Recording {
+                index: v.index,
+                serial: v.proplist.get_str("object.serial")?.parse().ok()?,
+                source: v.source,
+                key,
+                label,
+            })
+        })
+    })
+}
+
 pub fn playback() -> Result<Vec<Endpoint>, String> {
     query!(get_sink_input_info_list, v, {
-        let prop = |key| v.proplist.get_str(key).filter(|s| !s.trim().is_empty());
-        let bridge = prop("node.name").is_some_and(|s| s.starts_with("fq-jack-out-"));
-        prop("application.name")
-            .or_else(|| prop("application.process.binary"))
-            .or_else(|| prop("node.description"))
-            .or_else(|| prop("node.name"))
-            .or_else(|| prop("media.name"))
-            .and_then(|label| {
-                let key = prop("application.id")
-                    .or_else(|| prop("application.process.binary"))
-                    .unwrap_or_else(|| label.clone());
-                if key == "pipewire"
-                    || label.starts_with("FaderQ")
-                    || label.starts_with("MidiSoundDeck")
-                    || prop("node.name").as_deref().is_some_and(processor_node)
-                    || (!bridge && prop("node.link-group").is_some())
-                    || prop("stream.capture.sink").as_deref() == Some("true")
-                    || prop("media.role").is_some_and(|s| s.eq_ignore_ascii_case("filter"))
-                {
-                    return None;
-                }
-                Some(Endpoint {
-                    index: v.index,
-                    key,
-                    label,
-                    sink: v.sink,
-                    serial: prop("object.serial")
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or(v.index.into()),
-                    raw: v.volume,
-                    map: v.channel_map,
-                    volume: v.volume.max().0 as f32 / 65536.,
-                    muted: v.mute,
-                    channels: v.volume.len(),
-                })
-            })
+        app_identity(&v.proplist, false).map(|(key, label)| Endpoint {
+            index: v.index,
+            key,
+            label,
+            sink: v.sink,
+            serial: v
+                .proplist
+                .get_str("object.serial")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(v.index.into()),
+            raw: v.volume,
+            map: v.channel_map,
+            volume: v.volume.max().0 as f32 / 65536.,
+            muted: v.mute,
+            channels: v.volume.len(),
+        })
     })
 }
 pub fn change(target: Option<(&str, bool, u8)>, change: Change<'_>) -> Result<(), String> {
@@ -311,6 +361,7 @@ pub fn change(target: Option<(&str, bool, u8)>, change: Change<'_>) -> Result<()
             Change::Default(name) => c.ctx.set_default_sink(name, cb),
             Change::DefaultSource(name) => c.ctx.set_default_source(name, cb),
             Change::Move(id, name) => api.move_sink_input_by_name(id, name, Some(cb)),
+            Change::MoveRecording(id, name) => api.move_source_output_by_name(id, name, Some(cb)),
             action => {
                 let (id, master, _n) = target.ok_or("Missing channel")?;
                 let index = || id.parse::<u32>().map_err(|_| "Invalid stream");
