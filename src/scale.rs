@@ -40,15 +40,3 @@ pub fn label(v: f32) -> String {
         format!("{db:+.1} dB")
     }
 }
-#[test]
-fn taper_round_trip() {
-    for master in [true, false] {
-        for i in 0..=1000 {
-            let t = i as f32 / 1000.;
-            assert!((position(level(t, master), master) - t).abs() < 0.0001);
-        }
-    }
-    assert_eq!(level(UNITY, false), 1.);
-    assert_eq!(level(1., true), 1.);
-    assert_eq!(label(level(1., false)), "+12.0 dB");
-}

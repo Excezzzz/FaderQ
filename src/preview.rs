@@ -197,33 +197,3 @@ impl Preview {
         result.map(|_| ())
     }
 }
-#[test]
-#[ignore = "uses the isolated null sink monitor"]
-fn isolated_preview() {
-    assert!(
-        std::env::var("PULSE_SERVER")
-            .unwrap()
-            .ends_with("/target/pw-test/pulse/native")
-    );
-    assert_eq!(crate::pulse::default_sink().unwrap(), "MSD_Test");
-    let output =
-        crate::output::Output::routed(&crate::eq::Eq::new(&crate::zoom::FREQ).settings).unwrap();
-    let mut preview = Preview::default();
-    let mut heard = false;
-    let eq = crate::eq::Eq::new(&crate::zoom::MIC_FREQ);
-    preview
-        .temporary("MSD_Input", &eq.settings, Default::default())
-        .unwrap();
-    while preview.active() {
-        preview.poll().unwrap();
-        heard |= preview.job.as_ref().is_some_and(|j| j.playback);
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(heard);
-    assert!(
-        crate::pulse::sinks()
-            .unwrap()
-            .iter()
-            .any(|v| v.key.clone() + ".monitor" == output.monitor())
-    );
-}

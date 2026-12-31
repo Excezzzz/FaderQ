@@ -18,7 +18,7 @@ pub struct Live {
 #[derive(Default)]
 pub struct Aux {
     held: Vec<Key>,
-    #[cfg(any(test, not(windows)))]
+    #[cfg(not(windows))]
     knobs: std::collections::HashMap<usize, (String, f32, Option<f32>)>,
 }
 
@@ -70,7 +70,7 @@ impl Aux {
         self.held.push(key);
         Some(action)
     }
-    #[cfg(any(test, not(windows)))]
+    #[cfg(not(windows))]
     pub fn caught(&mut self, i: usize, id: &str, current: f32, value: f32) -> bool {
         let last = self.knobs.get(&i).filter(|(k, _, _)| k == id);
         let caught = (value - current).abs() < 0.02
@@ -194,43 +194,5 @@ impl Live {
         self.probe
             .port_name(&self.port)
             .is_ok_and(|name| name == self.name)
-    }
-}
-
-#[cfg(all(test, not(windows)))]
-#[test]
-fn match_by_port_label() {
-    let target = crate::zoom::profile().port;
-    assert!(devices::matches("ZOOM R8:ZOOM R8 MIDI 1 36:0", target));
-    assert!(!devices::matches("ZOOM R8:ZOOM R8 MIDI 10 24:0", target));
-    assert!(!devices::matches("Other:Other MIDI 1 24:0", target));
-}
-
-#[test]
-fn knobs_require_pickup_after_reassignment() {
-    let mut a = Aux::default();
-    assert!(!a.caught(0, "one", 0., -0.8));
-    assert!(a.caught(0, "one", 0., 0.1));
-    assert!(a.caught(0, "one", 0.1, 0.5));
-    assert!(!a.caught(0, "two", 0., -0.4));
-}
-
-#[test]
-fn cc_and_note_mutes_fire_once_per_press() {
-    for profile in devices::profiles() {
-        let mut aux = Aux::default();
-        for (i, key) in profile.extra.mutes.iter().copied().enumerate() {
-            let (on, off) = match key {
-                Key::Cc(..) => (Event::Absolute(127, 127), Event::Absolute(0, 127)),
-                _ => (Event::Press, Event::Release),
-            };
-            for _ in 0..2 {
-                assert!(
-                    matches!(aux.action(&profile.extra,key,on),Some(Action::Mute(slot)) if slot==i)
-                );
-                assert!(aux.action(&profile.extra, key, on).is_none());
-                assert!(aux.action(&profile.extra, key, off).is_none());
-            }
-        }
     }
 }

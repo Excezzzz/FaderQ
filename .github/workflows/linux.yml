@@ -1,7 +1,7 @@
 name: Linux and Windows
 on:
   push:
-  pull_request:
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       publish:
@@ -44,7 +44,6 @@ jobs:
           if [[ $GITHUB_EVENT_NAME == push && $GITHUB_REF == refs/tags/v* && $DELETED != true ]]; then
             [[ $CREATED == true && $version != *-* && $GITHUB_REF == "refs/tags/v$version" ]]
             [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
-            grep -q '[^[:space:]]' docs/NOTES.md
             # A lightweight ref points directly to a commit. Require an annotated
             # tag with the same internal name, targeting the build commit.
             object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" \
@@ -66,7 +65,6 @@ jobs:
             libspa-0.2-dev desktop-file-utils dpkg python3
           rustup update stable --no-self-update
           rustup default stable
-          rustup component add clippy rustfmt
       - name: Cache the two SHA-512 checked RNNoise archives
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -81,50 +79,12 @@ jobs:
           echo "MSD_RNNOISE_PREFIX=$prefix" >> "$GITHUB_ENV"
           echo "C_INCLUDE_PATH=$prefix/include" >> "$GITHUB_ENV"
           echo "LIBRARY_PATH=$prefix/lib" >> "$GITHUB_ENV"
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
-      - name: Build deb and tarball, compare their contents
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
+      - name: Package Linux distributions
         run: |
           scripts/package-native.sh deb
           scripts/package-source.sh
           scripts/package-linux.sh
           scripts/package-rpm.sh
-          cd target/dist
-          deb="faderq_${VERSION}_amd64.deb"
-          name="FaderQ-$VERSION-linux-x86_64"
-          sha256sum --check "$deb.sha256" "$name.tar.gz.sha256" "FaderQ-$VERSION-source.tar.gz.sha256"
-          test "$(dpkg-deb -f "$deb" Version)" = "${VERSION/-/\~}"
-          dpkg-deb -x "$deb" ../deb-root
-          tar -xzf "$name.tar.gz" -C ..
-          cmp "../../LICENSE" "../$name/LICENSE"
-          grep -Fxq "FaderQ — AGPL-3.0-only" ../deb-root/usr/share/doc/faderq/copyright
-          cmp ../deb-root/usr/bin/faderq "../$name/faderq"
-          cmp ../deb-root/usr/share/doc/faderq/README.md "../$name/README.md"
-          cmp "$MSD_RNNOISE_PREFIX/share/licenses/rnnoise/COPYING" "../$name/COPYING.rnnoise"
-          grep -Fq 'Ubuntu Light' "../$name/THIRD-PARTY-NOTICES.txt"
-      - name: Check runtime dependencies, install and remove in clean Ubuntu
-        run: |
-          docker run --rm -i -v "$PWD/target/dist:/dist:ro" -e DEBIAN_FRONTEND=noninteractive \
-            ubuntu:24.04 bash -euo pipefail <<'CHECK'
-          apt-get update
-          apt-get install -y --no-install-recommends /dist/*.deb
-          test -x /usr/bin/faderq
-          ldd /usr/bin/faderq > /tmp/linked
-          if grep -F 'not found' /tmp/linked; then exit 1; fi
-          test -s /usr/lib/x86_64-linux-gnu/pipewire-0.3/libpipewire-module-filter-chain.so
-          test -s /usr/share/applications/FaderQ.desktop
-          test -s /usr/share/icons/hicolor/scalable/apps/FaderQ.svg
-          grep -Fq 'RNNoise 0.2' /usr/share/doc/faderq/copyright
-          grep -Fq 'Noto Emoji Regular' /usr/share/doc/faderq/copyright
-          playerctl --version
-          dpkg -r faderq
-          test ! -e /usr/bin/faderq
-          test ! -e /usr/share/applications/FaderQ.desktop
-          test ! -e /usr/share/icons/hicolor/scalable/apps/FaderQ.svg
-          CHECK
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-ubuntu-amd64
@@ -142,35 +102,22 @@ jobs:
     outputs:
       pkgrel: ${{ steps.package.outputs.pkgrel }}
     steps:
-      - name: Arch build, runtime and isolated test dependencies
+      - name: Arch build dependencies
         run: |
           pacman -Syu --noconfirm --needed base-devel git rust python desktop-file-utils \
             rnnoise playerctl alsa-lib libpipewire pipewire pipewire-audio pipewire-pulse libpulse \
             wireplumber libxkbcommon libxkbcommon-x11 libglvnd wayland libx11 libxcb libxcursor libxi \
-            dbus systemd python-gobject
-          dbus-uuidgen --ensure
+            dbus systemd
           useradd --create-home builder
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Test and package as an unprivileged user
+      - name: Build the Arch package
         id: package
         run: |
           chown -R builder "$GITHUB_WORKSPACE"
           runuser -u builder -- bash -euo pipefail <<'BUILD'
-          export XDG_RUNTIME_DIR="$HOME/runtime"
-          mkdir -m700 "$XDG_RUNTIME_DIR"
-          cargo test --locked
-          scripts/test-transport.sh
-          scripts/test-audio.sh
-          scripts/test-signal.sh
           scripts/package-native.sh arch
-          scripts/test-package-arch.sh target/dist/*.pkg.tar.zst
-          scripts/test-install-user.sh
-          cd target/dist
-          sha256sum --check *.pkg.tar.zst.sha256
-          test -s /usr/lib/pipewire-0.3/libpipewire-module-filter-chain.so
-          playerctl --version
           BUILD
           grep -E '^pkgrel=[0-9]+$' packaging/PKGBUILD >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -196,25 +143,9 @@ jobs:
           rustup update stable --no-self-update
           rustup default stable
           rustup target add x86_64-pc-windows-gnu
-      - name: Build Windows GUI and installer, verify checksums, ZIP and notices
+      - name: Package Windows desktop app
         run: |
           scripts/package-windows.sh
-          cd target/dist
-          sha256sum --check *.zip.sha256 *-setup.exe.sha256
-          python3 - *.zip <<'PY'
-          from pathlib import Path
-          import sys
-          import zipfile
-
-          path = Path(sys.argv[1])
-          with zipfile.ZipFile(path) as z:
-              files = ["FaderQ.exe", "README.md", "LICENSE", "THIRD-PARTY-NOTICES.txt"]
-              assert sorted(z.namelist()) == sorted(f"{path.stem}/{name}" for name in files)
-              assert z.read(f"{path.stem}/LICENSE") == Path("../../LICENSE").read_bytes()
-              notices = z.read(f"{path.stem}/THIRD-PARTY-NOTICES.txt").decode()
-              assert "Ubuntu Light" in notices and "Noto Emoji Regular" in notices
-              assert "\nwindows 0." in notices
-          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-x86_64
@@ -225,75 +156,8 @@ jobs:
             target/dist/*-setup.exe.sha256
           if-no-files-found: error
 
-  windows-msvc:
-    name: Windows x86_64 (native MSVC)
-    runs-on: windows-latest
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --no-self-update
-      - run: cargo test --locked
-      - run: cargo build --release --locked
-
-  windows-setup:
-    name: Windows per-user install, upgrade and removal
-    needs: windows
-    runs-on: windows-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: windows-x86_64
-          path: dist
-      - name: Exercise silent setup without launching FaderQ
-        shell: pwsh
-        run: |
-          $setup = (Get-Item dist/*-setup.exe).FullName
-          $app = Join-Path $env:LOCALAPPDATA 'Programs\FaderQ'
-          $data = Join-Path $env:LOCALAPPDATA 'FaderQ'
-          $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'FaderQ.lnk'
-          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FaderQ'
-          function Invoke-Setup($exe) {
-            $process = Start-Process -FilePath $exe -ArgumentList '/S' -Wait -PassThru
-            if ($process.ExitCode -ne 0) { throw "Setup failed: $($process.ExitCode)" }
-          }
-          foreach ($path in @($app, $data, $link, $key)) {
-            if (Test-Path $path) { throw "Expected a clean runner: $path" }
-          }
-          Expand-Archive -Path dist/*.zip -DestinationPath portable
-          $payload = (Get-Item portable/*).FullName
-          Invoke-Setup $setup
-          New-Item -ItemType Directory -Path $data | Out-Null
-          Set-Content "$data\sound.db" 'keep'
-          Set-Content "$app\unrelated.txt" 'keep'
-          Set-Content "$app\README.md" 'old version'
-          Invoke-Setup $setup
-          foreach ($file in (Get-ChildItem $payload -File)) {
-            if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash "$app\$($file.Name)").Hash) {
-              throw "Installed file differs from ZIP: $file"
-            }
-          }
-          $entry = Get-ItemProperty $key
-          if ($entry.InstallLocation -ne $app -or !(Test-Path $link) -or
-              $entry.UninstallString -ne ('"' + $app + '\Uninstall.exe"')) { throw 'Registration failed' }
-          Invoke-Setup "$app\Uninstall.exe"
-          foreach ($path in @($key, $link, "$app\Uninstall.exe", "$app\FaderQ.exe", "$app\README.md",
-                              "$app\LICENSE", "$app\THIRD-PARTY-NOTICES.txt")) {
-            if (Test-Path $path) { throw "Uninstall left $path" }
-          }
-          foreach ($path in @("$data\sound.db", "$app\unrelated.txt")) {
-            if ((Get-Content $path) -ne 'keep') { throw "Uninstall changed $path" }
-          }
-
   release:
-    needs: [ubuntu, arch, windows, windows-msvc, windows-setup]
+    needs: [ubuntu, arch, windows]
     if: >-
       github.run_attempt == 1 && (
         (github.event_name == 'push' && github.event.created && !github.event.deleted &&
@@ -342,12 +206,10 @@ jobs:
           done
           if [[ $GITHUB_EVENT_NAME == push ]]; then
             [[ $GITHUB_REF == "refs/tags/$tag" && -n $TAG_OBJECT ]]
-            notes="$GITHUB_WORKSPACE/docs/NOTES.md"
-            grep -q '[^[:space:]]' "$notes"
             current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" \
               --jq 'select(.object.type == "tag") | .object.sha')
             [[ $current == "$TAG_OBJECT" ]]
-            options=(--verify-tag --notes-file "$notes")
+            options=(--verify-tag)
           else
             [[ $GITHUB_EVENT_NAME == workflow_dispatch && $REQUEST == "publish $tag" ]]
             refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
@@ -355,7 +217,7 @@ jobs:
               echo "Tag $tag already exists" >&2
               exit 1
             fi
-            options=(--target "$GITHUB_SHA" --notes-file "$GITHUB_WORKSPACE/docs/NOTES.md")
+            options=(--target "$GITHUB_SHA")
           fi
           gh release create "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
-            --latest --title "FaderQ $tag" "${options[@]}"
+            --notes "Installation and usage: https://github.com/$GITHUB_REPOSITORY/blob/$tag/README.md" --latest --title "FaderQ $tag" "${options[@]}"

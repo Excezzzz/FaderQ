@@ -17,7 +17,7 @@ cargo build --locked --release --bin faderq --target "$target" \
 collect_notices windows
 install -m755 "$(<"$tmp/binary")" "$payload/FaderQ.exe"
 install -m644 LICENSE "$payload/LICENSE"
-install -m644 docs/WINDOWS.md "$payload/README.md"
+install -m644 README.md "$payload/README.md"
 
 export LC_ALL=C
 x86_64-w64-mingw32-objdump -p "$payload/FaderQ.exe" > "$tmp/headers"

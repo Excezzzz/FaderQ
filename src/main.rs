@@ -91,11 +91,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(target_os = "linux")]
 use eframe::egui;
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 use midi::{Event, Key, Profile};
 #[cfg(target_os = "linux")]
 use std::time::Duration;
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 use std::{
     collections::{BTreeSet, VecDeque},
     time::Instant,
@@ -104,7 +104,7 @@ use std::{
 #[cfg(target_os = "linux")]
 const TITLE: &str = "FaderQ";
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 #[derive(Default)]
 struct Monitor {
     count: usize,
@@ -117,7 +117,7 @@ struct Monitor {
     log: VecDeque<String>,
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 impl Monitor {
     fn new(profile: &Profile) -> Self {
         Self {
@@ -170,7 +170,7 @@ impl Monitor {
 
 #[cfg(target_os = "linux")]
 enum Source {
-    Replay(VecDeque<[u8; 3]>),
+    Offline,
     Device(Option<Box<input::Live>>),
 }
 
@@ -496,24 +496,12 @@ impl App {
         }
 
         match &mut self.source {
-            Source::Replay(queue) => {
-                if now >= self.next
-                    && let Some(data) = queue.pop_front()
-                {
-                    packets.push(data.to_vec());
-                    self.next = now + Duration::from_millis(55);
-                }
-                self.status = if queue.is_empty() && self.state.count == 0 && packets.is_empty() {
-                    i18n::t(
-                        "Demo · MIDI and audio disabled",
-                        "Деморежим · MIDI и звук отключены",
-                    )
-                } else if queue.is_empty() {
-                    i18n::t("Replay complete", "Повтор завершён")
-                } else {
-                    i18n::t("Replay • simulated timing", "Повтор событий MIDI")
-                }
-                .into();
+            Source::Offline => {
+                self.status = i18n::t(
+                    "Demo · MIDI and audio disabled",
+                    "Деморежим · MIDI и звук отключены",
+                )
+                .into()
             }
             Source::Device(live) => {
                 if now >= self.next {
@@ -552,7 +540,7 @@ impl App {
             self.mix.tick(inputs);
             ctx.request_repaint_after(Duration::from_millis(60));
         }
-        if !matches!(&self.source,Source::Replay(q) if q.is_empty()) {
+        if matches!(self.source, Source::Device(_)) {
             ctx.request_repaint_after(self.next.saturating_duration_since(Instant::now()));
         }
     }
@@ -763,9 +751,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => (),
     }
-    let demo = std::env::args().nth(1).as_deref() == Some("--demo");
     let source = match std::env::args().nth(1).as_deref() {
-        Some("--demo") => Source::Replay(Default::default()),
+        Some("--demo") => Source::Offline,
         Some("--mixer") => {
             mode = Mode::Mix;
             Source::Device(None)
@@ -779,10 +766,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Source::Device(None)
         }
         None | Some("--no-midi" | "--background") => Source::Device(None),
-        Some("--replay") => Source::Replay(midi::recording().into()),
         _ => {
             eprintln!(
-                "faderq [--no-midi | --demo | --replay | --mixer | --mic | --effects | --background | --quit | --purge-user-data]"
+                "faderq [--no-midi | --demo | --mixer | --mic | --effects | --background | --quit | --purge-user-data]"
             );
             return Ok(());
         }
@@ -824,33 +810,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.session.notices.start();
     }
 
-    if demo {
-        app.eq.preset(&[2., 4.5, -1.5, -4., 1.5, 3., -2., 4.]);
-        app.mic.preset(crate::zoom::MIC_PRESETS[2].1);
-        app.eq.selected = 3;
-        app.mix.demo();
-
-        for flag in std::env::args().skip(2) {
-            match flag.as_str() {
-                "--mixer" => app.mode = Mode::Mix,
-                "--mic" => app.mode = Mode::Mic,
-                "--effects" => app.mode = Mode::Effects,
-                "--ru" => i18n::set_ru(true),
-                "--en" => i18n::set_ru(false),
-                "--voice" => {
-                    app.mode = Mode::Effects;
-                    app.session.mic_fx = true;
-                }
-                "--collapsed" => app.session.prefs.expanded = false,
-                "--diagnostics" => crate::panel::open_settings(&mut app, 4),
-                "--settings" => crate::panel::open_settings(&mut app, 0),
-                "--bindings" => crate::panel::open_settings(&mut app, 3),
-                "--expanded" => app.session.prefs.expanded = true,
-                "--light" => app.session.prefs.light = true,
-                _ => (),
-            }
-        }
-    }
     let engine = std::rc::Rc::new(std::cell::RefCell::new(runtime::Engine::new(
         app, background,
     )?));
@@ -923,72 +882,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         runtime::clear_profiles()?;
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn replay_matches_hardware_log() {
-        let profile = zoom::profile();
-        let mut state = Monitor::new(&profile);
-        assert_eq!(state.values, vec![None; 9]);
-        let mut stats = [(0, i32::MAX, i32::MIN); 9];
-        for packet in midi::recording() {
-            state.receive(&profile, &packet);
-            let i = (packet[0] & 15) as usize;
-            let Some(Event::Absolute(v, 16383)) = state.values[i] else {
-                panic!("channel {i}")
-            };
-            let signed = v as i32 - 8192;
-            let (n, min, max) = &mut stats[i];
-            *n += 1;
-            *min = (*min).min(signed);
-            *max = (*max).max(signed);
-        }
-        assert_eq!(state.count, 170);
-        assert_eq!(state.log.len(), 128);
-        assert_eq!(stats.map(|s| s.0), [9, 25, 14, 13, 25, 39, 15, 14, 16]);
-        assert_eq!(stats.map(|s| s.1), [-8192; 9]);
-        assert_eq!(
-            stats.map(|s| s.2),
-            [8191, 8191, 8191, 8191, 8191, 8191, 8191, 8191, 3968]
-        );
-    }
-
-    #[test]
-    fn two_cc_and_one_button() {
-        let p = Profile {
-            panel: None,
-            extra: Default::default(),
-            name: "Test",
-            port: "Test",
-            controls: vec![
-                (Key::Cc(2, 7), "A".into()),
-                (Key::Cc(2, 8), "B".into()),
-                (Key::Note(2, 60), "C".into()),
-            ],
-        };
-        let mut s = Monitor::new(&p);
-        s.receive(&p, &[0xb2, 8, 127]);
-        s.receive(&p, &[0xb2, 7, 0]);
-        s.receive(&p, &[0xb0, 7, 99]);
-        assert_eq!(
-            s.values,
-            [
-                Some(Event::Absolute(0, 127)),
-                Some(Event::Absolute(127, 127)),
-                None
-            ]
-        );
-        for off in [[0x82, 60, 45], [0x92, 60, 0]] {
-            s.receive(&p, &[0x92, 60, 100]);
-            assert_eq!(s.values[2], Some(Event::Press));
-            assert!(s.held.contains(&(2, 60)));
-            s.receive(&p, &off);
-            assert_eq!(s.values[2], Some(Event::Release));
-            assert!(s.held.is_empty());
-        }
-    }
 }

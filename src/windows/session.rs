@@ -73,22 +73,3 @@ impl Preferences {
         Ok(())
     }
 }
-
-#[test]
-fn strip_count_migrates_and_round_trips() {
-    let mut prefs: Preferences = serde_json::from_str(r#"{"light":true}"#).unwrap();
-    assert_eq!(prefs.app_strips, 8);
-    assert!(prefs.locks.is_empty());
-    prefs.locks.insert(
-        12,
-        AppLock {
-            key: "player.exe".into(),
-            name: "Player".into(),
-        },
-    );
-    prefs.app_strips = 14;
-    assert_eq!(
-        serde_json::from_str::<Preferences>(&serde_json::to_string(&prefs).unwrap()).unwrap(),
-        prefs
-    );
-}

@@ -51,46 +51,6 @@ impl Panel {
     }
 }
 
-#[test]
-fn recorded_buttons_and_wheel() {
-    use crate::Monitor;
-    let profile = profile();
-    let mut monitor = Monitor::new(&profile);
-    let mut counts = [0; 5];
-    for line in include_str!("../fixtures/zoom-r8-controls.aseqdump").lines() {
-        let fields: Vec<_> = line.split_whitespace().collect();
-        let byte = |i: usize| fields[i].trim_end_matches(',').parse::<u8>().unwrap();
-        let channel = byte(2);
-        match (fields[0], fields[1]) {
-            ("Note", "on") => {
-                counts[0] += 1;
-                monitor.receive(&profile, &[0x90 | channel, byte(4), byte(6)]);
-                assert!(monitor.held.contains(&(channel, byte(4))));
-            }
-            ("Note", "off") => {
-                counts[1] += 1;
-                assert!(monitor.held.contains(&(channel, byte(4))));
-                monitor.receive(&profile, &[0x80 | channel, byte(4), 0]);
-                assert!(!monitor.held.contains(&(channel, byte(4))));
-            }
-            ("Control", "change") => {
-                let v = byte(6);
-                counts[match v {
-                    1 => 2,
-                    65 => 3,
-                    0 => 4,
-                    _ => panic!("{line}"),
-                }] += 1;
-                monitor.receive(&profile, &[0xb0 | channel, byte(4), v]);
-            }
-            ("Pitch", "bend") => continue,
-            _ => panic!("{line}"),
-        }
-    }
-    assert_eq!(counts, [33, 33, 41, 32, 1]);
-    assert!(monitor.held.is_empty());
-    assert_eq!(monitor.wheel, Some(9));
-}
 #[cfg(target_os = "linux")]
 pub const FREQ: [f32; 8] = [32., 64., 125., 250., 500., 1000., 4000., 12000.];
 

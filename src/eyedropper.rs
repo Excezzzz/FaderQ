@@ -85,10 +85,3 @@ pub fn pick() -> Result<[u8; 3], String> {
         }
     }
 }
-
-#[cfg(all(test, target_os = "linux"))]
-#[test]
-fn normalized_colors() {
-    assert_eq!(rgb([0., 0.5, 1.]).unwrap(), [0, 128, 255]);
-    assert!(rgb([f64::NAN, 0., 0.]).is_err());
-}

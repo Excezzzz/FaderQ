@@ -318,12 +318,12 @@ pub fn general(ui: &mut Ui, app: &mut App, s: f32) {
         }
         section(ui, s, t("Updates", "Обновления"));
         ui.spacing_mut().item_spacing.x = 8. * s;
-        ui.add_enabled_ui(!matches!(app.source, Source::Replay(_)), |ui| {
+        ui.add_enabled_ui(!matches!(app.source, Source::Offline), |ui| {
             app.session.notices.updates(ui, s)
         });
         let ui = &mut cols[1];
         section(ui, s, t("Startup", "Запуск"));
-        let live = !matches!(app.source, Source::Replay(_));
+        let live = !matches!(app.source, Source::Offline);
         ui.add_enabled_ui(live, |ui| {
             toggle(
                 ui,

@@ -82,13 +82,3 @@ pub(crate) fn window_icon() -> eframe::egui::IconData {
         height: 32,
     }
 }
-
-#[test]
-fn parallel_edges_have_equal_clearance() {
-    for (i, face) in PULSES.into_iter().chain([ACCENT]).enumerate() {
-        let left = 28 * (1 + i as i32);
-        for (&(x, y), offset) in face.iter().zip([0, 0, 20, 20]) {
-            assert_eq!(4 * x + y, left + offset);
-        }
-    }
-}

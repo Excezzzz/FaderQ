@@ -11,7 +11,7 @@ build_linux() {
     payload="$tmp/payload"
     mkdir "$payload"
     install -m644 LICENSE "$payload/LICENSE"
-    install -m644 docs/QUICKSTART.md "$payload/README.md"
+    install -m644 README.md "$payload/README.md"
     if [[ -v MSD_RNNOISE_PREFIX ]]; then
         : "${MSD_RNNOISE_PREFIX:?Expected an absolute path to the RNNoise prefix}"
         [[ $MSD_RNNOISE_PREFIX == /* ]]

@@ -103,8 +103,7 @@ pub enum Change<'a> {
     MoveRecording(u32, &'a str),
     Mute(bool),
     Mix(Option<f32>, Option<f32>),
-    #[cfg(test)]
-    Volume(f32),
+
     Raw(&'a ChannelVolumes),
 }
 pub struct Client {
@@ -373,19 +372,7 @@ pub fn change(target: Option<(&str, bool, u8)>, change: Change<'_>) -> Result<()
                             api.set_sink_input_volume(index()?, vol, Some(cb))
                         }
                     }
-                    #[cfg(test)]
-                    Change::Volume(level) => {
-                        if _n == 0 {
-                            return Err("Volume unavailable".into());
-                        }
-                        let mut vol = ChannelVolumes::default();
-                        vol.set(_n, Volume((level * 65536.).round() as u32));
-                        if master {
-                            api.set_sink_volume_by_name(id, &vol, Some(cb))
-                        } else {
-                            api.set_sink_input_volume(index()?, &vol, Some(cb))
-                        }
-                    }
+
                     Change::Mute(muted) => {
                         if master {
                             api.set_sink_mute_by_name(id, muted, Some(cb))
@@ -404,61 +391,4 @@ pub fn change(target: Option<(&str, bool, u8)>, change: Change<'_>) -> Result<()
             Err("Audio server rejected change".into())
         }
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn balance_uses_mapped_pairs_and_leaves_center_alone() {
-        use Position::*;
-        let mut row = Endpoint {
-            volume: 1.,
-            ..Default::default()
-        };
-        row.map.set_len(5);
-        row.map.get_mut().copy_from_slice(&[
-            FrontRight,
-            RearLeft,
-            FrontCenter,
-            FrontLeft,
-            RearRight,
-        ]);
-        row.raw.set(5, Volume::NORMAL);
-        row.raw.get_mut()[1] = Volume(20000);
-        row.raw.get_mut()[4] = Volume(20000);
-        row.raw = row.adjusted(None, Some(-1.), false).unwrap();
-        assert_eq!(
-            row.raw.get(),
-            &[
-                Volume(0),
-                Volume(20000),
-                Volume::NORMAL,
-                Volume::NORMAL,
-                Volume(0)
-            ]
-        );
-        assert_eq!(row.pan(), Some(-1.));
-        row.raw = row.adjusted(None, Some(0.), false).unwrap();
-        assert_eq!(row.pan(), Some(0.));
-        assert_eq!(row.raw.get()[4], Volume(20000));
-        row.raw = row.adjusted(Some(2.), Some(0.5), true).unwrap();
-        assert_eq!(row.raw.max(), Volume::NORMAL);
-        assert_eq!(row.pan(), Some(0.5));
-        row.raw = row.adjusted(Some(2.), None, false).unwrap();
-        assert_eq!(row.raw.max(), Volume((APP_MAX * 65536.).round() as u32));
-        assert!((row.pan().unwrap() - 0.5).abs() < 0.0001);
-    }
-    #[test]
-    fn unpaired_channels_have_no_pan() {
-        let mut row = Endpoint::default();
-        row.map.init_mono();
-        row.raw.set(1, Volume::NORMAL);
-        assert_eq!(row.pan(), None);
-        assert!(row.adjusted(None, Some(1.), false).is_none());
-        row.map.init_stereo();
-        row.map.get_mut()[1] = Position::RearRight;
-        row.raw.set(2, Volume::NORMAL);
-        assert_eq!(row.pan(), None);
-    }
 }

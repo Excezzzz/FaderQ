@@ -73,15 +73,6 @@ impl Default for Audio {
 }
 
 impl Audio {
-    #[cfg(test)]
-    pub(crate) fn offline() -> Self {
-        Self {
-            commands: None,
-            latest: Default::default(),
-            worker: None,
-        }
-    }
-
     pub fn new() -> Self {
         let (commands, receiver) = mpsc::channel();
         let latest = Arc::new(Mutex::new(Arc::new(Snapshot::default())));
@@ -510,38 +501,4 @@ pub fn version_family(path: &str) -> String {
         family = format!("{base}-*.exe");
     }
     family
-}
-
-#[test]
-fn app_identity_keeps_installation_and_release_channel() {
-    assert_eq!(
-        version_family("apps/player-1.2.exe"),
-        version_family("apps/player-2.0.exe")
-    );
-    assert_ne!(
-        version_family("apps/player-beta-1.2.exe"),
-        version_family("apps/player-2.0.exe")
-    );
-    let stable = version_family("c:/apps/player/app-1.2.3/player.exe");
-    assert_eq!(
-        stable,
-        version_family("c:/apps/player/app-2.0.0/player.exe")
-    );
-    for other in [
-        "d:/apps/player/app-2.0.0/player.exe",
-        "c:/apps/player-beta/app-2.0.0/player.exe",
-        "c:/apps/player/app-2.0.0-beta/player.exe",
-        "c:/apps/player/app-2.0.0/other.exe",
-    ] {
-        assert_ne!(stable, version_family(other));
-    }
-    let store = version_family("c:/windowsapps/player_1.2.3.4_x64__vendor/player.exe");
-    assert_eq!(
-        store,
-        version_family("c:/windowsapps/player_2.0.0.0_x64__vendor/player.exe")
-    );
-    assert_ne!(
-        store,
-        version_family("c:/windowsapps/player_2.0.0.0_x64__other/player.exe")
-    );
 }

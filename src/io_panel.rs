@@ -1,5 +1,5 @@
 use crate::{
-    App, Source,
+    App,
     i18n::t,
     matrix::{Matrix, Ports},
     pulse::processor_node,
@@ -354,17 +354,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         apps,
         profiles: Some(&app.session.profiles),
     };
-    let (sources, clients) = if matches!(app.source, Source::Replay(_)) {
-        (
-            vec![
-                ("demo-in".into(), "Zoom R8".into()),
-                ("demo-fx".into(), "FaderQ Mic".into()),
-            ],
-            vec![("demo-voice".into(), t("Voice chat", "Чат").into())],
-        )
-    } else {
-        app.session.matrix.capture.lock().unwrap().clone()
-    };
+    let (sources, clients) = app.session.matrix.capture.lock().unwrap().clone();
     let devices = ports(
         sources,
         m.inputs.values().cloned().collect::<Vec<_>>().into_iter(),

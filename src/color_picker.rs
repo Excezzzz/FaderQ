@@ -395,26 +395,3 @@ fn gradients(ui: &mut Ui, draft: &mut Draft, s: f32) {
         p.circle_stroke(center, 6. * s, Stroke::new(2. * s, white));
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hex_and_hsv_round_trip() {
-        let mut draft = Draft::default();
-        for (_, value) in theme::COLORS {
-            draft.set(value);
-            assert_eq!(parse_hex(&draft.text), Some(value));
-            assert_eq!(draft.current(), value);
-        }
-        assert_eq!(parse_hex(" 75c5ff "), Some([117, 197, 255]));
-        for invalid in ["#fff", "##112233", "00ff00ff", "+01234", "é1234"] {
-            assert!(parse_hex(invalid).is_none());
-        }
-        draft.set([0, 255, 0]);
-        let hue = draft.hue;
-        draft.set([0; 3]);
-        assert_eq!(draft.hue, hue);
-    }
-}

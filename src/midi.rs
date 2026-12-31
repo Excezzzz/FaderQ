@@ -37,20 +37,3 @@ pub struct Profile {
     pub port: &'static str,
     pub controls: Vec<(Key, String)>,
 }
-
-// The fixture records signed ALSA pitch bend values, without subsecond timestamps.
-#[cfg(any(test, target_os = "linux"))]
-pub fn recording() -> Vec<[u8; 3]> {
-    include_str!("../fixtures/zoom-r8-faders.aseqdump")
-        .lines()
-        .map(|line| {
-            let (_, data) = line.split_once("Pitch bend").expect("Pitch bend");
-            let (ch, value) = data.trim().split_once(", value ").unwrap();
-            let ch: u8 = ch.parse().unwrap();
-            let signed: i32 = value.parse().unwrap();
-            assert!(ch < 16 && (-8192..8192).contains(&signed));
-            let raw = signed + 8192;
-            [0xe0 | ch, (raw & 127) as u8, (raw >> 7) as u8]
-        })
-        .collect()
-}

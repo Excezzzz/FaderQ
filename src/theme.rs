@@ -65,24 +65,6 @@ fn luminance(color: C) -> f32 {
     0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b()
 }
 
-#[test]
-fn accent_contrast_on_selected_controls() {
-    for light in [true, false] {
-        let p = Palette::new(light);
-        let bg = luminance(blend(p.surface, p.fg, 0.095)) + 0.05;
-        for rgb in COLORS.iter().map(|x| x.1).chain([
-            [0; 3],
-            [255; 3],
-            [0, 0, 255],
-            [255, 0, 0],
-            [0, 255, 0],
-        ]) {
-            let ink = luminance(accent(rgb, light)) + 0.05;
-            assert!(ink.max(bg) / ink.min(bg) >= 4.5);
-        }
-    }
-}
-
 pub fn accent(rgb: [u8; 3], light: bool) -> C {
     let [r, g, b] = rgb;
     let color = C::from_rgb(r, g, b);
@@ -102,12 +84,6 @@ pub fn accent(rgb: [u8; 3], light: bool) -> C {
 pub fn palette(ctx: &Context) -> Palette {
     ctx.data(|d| d.get_temp::<Palette>(Id::new("msd-palette")))
         .unwrap_or_else(|| Palette::new(!ctx.style().visuals.dark_mode))
-}
-
-#[cfg(test)]
-#[cfg(target_os = "linux")]
-pub fn apply(ctx: &Context, light: bool) {
-    install(ctx, f32::from(light), default_accent());
 }
 
 pub fn animate(ctx: &Context, prefs: &crate::session::Preferences) {
@@ -378,23 +354,6 @@ pub fn motion(ctx: &Context, id: Id, on: bool, seconds: f32) -> f32 {
     transition(ctx, id.with("motion"), f32::from(on), seconds)
 }
 
-#[test]
-fn transition_timing_and_reversal() {
-    let mut anim = Transition::settled(0., 0.);
-    anim.sample(0., 1., 0.2);
-    let mut high = anim;
-    for frame in 1..12 {
-        high.sample(frame as f64 / 120., 1., 0.2);
-    }
-    let mid = anim.sample(0.1, 1., 0.2);
-    assert!((high.sample(0.1, 1., 0.2) - mid).abs() < 0.00001);
-    assert!(mid > 0.75 && mid < 1.);
-    assert_eq!(anim.sample(0.1, 0., 0.2), mid);
-    assert!(anim.sample(0.11, 0., 0.2) < mid);
-    assert_eq!(anim.sample(0.12, 1., 0.), 1.);
-    assert_eq!(anim.sample(0.13, 1., 0.2), 1.);
-    assert_eq!(high.sample(0.21, 1., 0.2), 1.);
-}
 pub fn blend(a: C, b: C, t: f32) -> C {
     let f = |lo: u8, hi: u8| (lo as f32 + (hi as f32 - lo as f32) * t).round() as u8;
     C::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))

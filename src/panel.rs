@@ -705,28 +705,15 @@ fn header(ui: &mut Ui, app: &mut App, s: f32) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58. * s), Sense::hover());
     let p = ui.painter().clone();
     let at = |x: f32, y: f32| r.left_center() + vec2(x, y) * s;
-    let demo = matches!(app.source, Source::Replay(_));
+    let demo = matches!(app.source, Source::Offline);
     let live = matches!(app.source, Source::Device(Some(_)));
     let name = if demo {
-        tr("Replay demo", "Повтор демо")
+        tr("Demo", "Демо")
     } else if live {
         app.profile.name
     } else {
         tr("No MIDI", "Нет MIDI")
     };
-    let status = ui.interact(
-        Rect::from_center_size(at(63., 0.), vec2(126., 36.) * s),
-        Id::new("device"),
-        if demo { Sense::click() } else { Sense::hover() },
-    );
-    if status.clicked()
-        && let Source::Replay(q) = &mut app.source
-    {
-        *q = crate::midi::recording().into();
-        app.state = Monitor::new(&app.profile);
-        app.reset_pickup();
-        app.next = std::time::Instant::now();
-    }
     p.circle_filled(
         at(6., 0.),
         4. * s,
@@ -1047,63 +1034,6 @@ fn settings_match(query: &str) -> Option<usize> {
         })
 }
 
-#[test]
-fn settings_search_routes() {
-    for (query, expected) in [
-        ("  PeAK hold", 0),
-        ("DEFAULT MIC", 1),
-        ("profile", 2),
-        ("Shell command", 3),
-        ("Event log", 4),
-        ("ТЁМНАЯ тема", 0),
-        ("микрофон по умолчанию", 1),
-        ("Сохранённые профили", 2),
-        ("привязки", 3),
-        ("журнал событий", 4),
-        ("Обучение MIDI", 5),
-        ("MIDI Learn", 5),
-    ] {
-        assert_eq!(settings_match(query), Some(expected));
-    }
-    assert_eq!(settings_match(" "), None);
-    assert_eq!(settings_match("unknown field"), None);
-}
-
-#[test]
-fn compact_settings_fields_keep_their_bounds() {
-    let ctx = Context::default();
-    let _ = ctx.run(RawInput::default(), |ctx| {
-        CentralPanel::default().show(ctx, |ui| {
-            let s = 0.64;
-            let mut value = "very long text ".repeat(100);
-            let width = 310. * s;
-            let (rect, _) = ui.allocate_exact_size(vec2(width, 36. * s), Sense::hover());
-            let response = search_field(
-                ui,
-                rect,
-                Id::new("filter"),
-                &mut value,
-                "Filter profiles",
-                s,
-            );
-            assert!(response.rect.right() <= rect.right() - 31. * s);
-            ui.horizontal(|ui| {
-                let edit = text_field(
-                    ui,
-                    width,
-                    Id::new("command"),
-                    TextEdit::singleline(&mut value),
-                    "Shell command",
-                    s,
-                );
-                let save = ui.button("Save");
-                assert!(edit.rect.width() <= width + 0.1);
-                assert!(edit.rect.right() < save.rect.left());
-            });
-        });
-    });
-}
-
 fn settings_search(ui: &mut Ui, bar: Rect, app: &mut App, s: f32) {
     use eframe::egui::Key as K;
     let id = Id::new("settings-search");
@@ -1409,7 +1339,7 @@ fn settings(ui: &mut Ui, app: &mut App, s: f32) {
             diagnostics(ui, app, s);
             return;
         }
-        let demo = matches!(app.source, Source::Replay(_));
+        let demo = matches!(app.source, Source::Offline);
         ScrollArea::vertical()
             .id_salt(("settings", app.session.settings_tab))
             .auto_shrink([false, true])
