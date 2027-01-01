@@ -167,7 +167,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         *bypass = !*bypass;
     }
     let live = if mic {
-        output.is_some()
+        output.is_some() || app.session.mic_retry.is_some()
     } else {
         app.session.prefs.auto_eq
     };
@@ -264,6 +264,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
             app.session.next_audio = std::time::Instant::now();
             ui.ctx().request_repaint();
         } else if live {
+            app.session.mic_retry = None;
             *output = None;
         } else if !app.mix.inputs.iter().any(|(key, _)| key == &app.mix.input) {
             app.error = tr("Select a microphone first", "Сначала выберите микрофон").into();

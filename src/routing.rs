@@ -49,6 +49,8 @@ enum DefaultState {
 }
 
 pub struct Routes {
+    // The saved Master can differ from the system default at startup.
+    initial_default: Option<String>,
     original: String,
     virtual_sink: String,
     state: DefaultState,
@@ -64,6 +66,13 @@ impl Routes {
         &self.original
     }
 
+    pub fn claim(&mut self, default: String) -> Result<(), String> {
+        self.initial_default = Some(default);
+        let result = self.processing(true);
+        self.initial_default = None;
+        result
+    }
+
     pub fn changed_device(&self) -> bool {
         pulse::default_sink().is_ok_and(|name| name != self.original && name != self.virtual_sink)
     }
@@ -72,11 +81,12 @@ impl Routes {
         format!("{}.monitor", self.original)
     }
     pub fn new(name: &str, original: String) -> Result<Self, String> {
-        if !external(&original) || !name.starts_with("faderq.eq.") || name.ends_with(".monitor") {
+        if !external(&original) || name != "faderq.eq" {
             return Err(t("Invalid EQ route", "Неверный маршрут эквалайзера").into());
         }
         wait_for_device(|| Ok(pulse::sinks()?.iter().any(|s| s.key == name)))?;
         Ok(Self {
+            initial_default: None,
             original,
             virtual_sink: name.to_owned(),
             state: DefaultState::Original,
@@ -161,7 +171,7 @@ impl Routes {
         let expected = if owned {
             &self.virtual_sink
         } else {
-            &self.original
+            self.initial_default.as_ref().unwrap_or(&self.original)
         };
         // WirePlumber can promote a new sink as soon as it appears, before
         // the first Pulse snapshot. Treat this as our route, even on a null sink.
@@ -180,7 +190,8 @@ impl Routes {
             // Moving before changing the default pins already-playing streams.
             // New clients then connect directly, without a polling window.
             for v in &streams {
-                if v.sink == original.index
+                if (v.sink == original.index
+                    || (self.initial_default.is_some() && v.sink == sink(expected)?.index))
                     && !self.seen.contains(&v.serial)
                     && pulse::change(None, Change::Move(v.index, &self.virtual_sink)).is_ok()
                 {
@@ -276,14 +287,14 @@ impl MicRoute {
     pub fn prepare(source: &str) -> Result<Self, String> {
         let previous = pulse::default_source()?;
         let sources = pulse::sources()?;
-        if !external(source) || !sources.iter().any(|(s, _)| s == source) {
+        if !external(source) {
             return Err(t(
                 "Selected microphone unavailable",
                 "Выбранный микрофон недоступен",
             )
             .into());
         }
-        if !sources.iter().any(|(s, _)| *s == previous) {
+        if !sources.iter().any(|(s, _)| *s == previous) && previous != "faderq.mic" {
             return Err(t(
                 "No restorable default microphone",
                 "Невозможно восстановить микрофон по умолчанию",
@@ -292,22 +303,28 @@ impl MicRoute {
         }
         Ok(Self {
             input: source.into(),
-            previous,
+            previous: if previous == "faderq.mic" {
+                source.into()
+            } else {
+                previous
+            },
             active: None,
             next: Instant::now(),
         })
     }
 
     pub fn activate(&mut self, name: &str) -> Result<(), String> {
-        if !name.starts_with("faderq.mic.") || name.ends_with(".monitor") {
+        if name != "faderq.mic" {
             return Err(t("Invalid microphone route", "Неверный маршрут микрофона").into());
         }
         wait_for_device(|| {
             let sources = pulse::recording_devices()?;
-            Ok(sources.iter().any(|(s, _)| s == name)
-                && sources.iter().any(|(s, _)| *s == self.input))
+            Ok(sources.iter().any(|(s, _)| s == name))
         })?;
-        if pulse::default_source()? == self.previous {
+        let current = pulse::default_source()?;
+        if current == name {
+            self.active = Some(name.into());
+        } else if current == self.previous {
             pulse::change(None, Change::DefaultSource(name))?;
             self.active = Some(name.into());
         }
@@ -321,11 +338,8 @@ impl MicRoute {
         self.next = Instant::now() + POLL;
         let sources = pulse::recording_devices()?;
         if !sources.iter().any(|(s, _)| *s == self.input) {
-            return Err(t(
-                "Selected microphone disconnected",
-                "Выбранный микрофон отключён",
-            )
-            .into());
+            // The input node lingers, keeping clients on silence until replug.
+            return Ok(());
         }
         if let Some(name) = &self.active
             && pulse::default_source()? != *name

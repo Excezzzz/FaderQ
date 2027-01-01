@@ -46,6 +46,19 @@ pub struct Manager {
     next: Option<Instant>,
 }
 impl Manager {
+    pub fn master_settings(
+        &self,
+        device: &str,
+        config: &Matrix,
+        active: &str,
+    ) -> Option<&Settings> {
+        let name = config.profiles.get(device)?;
+        if name == active || name.is_empty() {
+            return None;
+        }
+        self.saved.get(name)
+    }
+
     pub fn stop(&mut self) {
         if let Some((tx, job)) = self.worker.take() {
             drop(tx);
@@ -143,7 +156,8 @@ impl App {
         }
         self.session.matrix.next = Some(now + Duration::from_millis(60));
         let mut plan = Plan {
-            automatic: self.session.prefs.auto_eq,
+            // Do not claim fallback streams while the main EQ is reconnecting.
+            automatic: self.session.prefs.auto_eq && self.output.is_some(),
             primary: self.output.as_ref().and_then(|eq| {
                 eq.routes
                     .as_ref()
@@ -192,12 +206,6 @@ impl App {
                     self.session.matrix.saved[name].clone()
                 }
                 _ => {
-                    if let Some(eq) = self.output.as_ref()
-                        && eq.routes.as_ref().is_some_and(|r| r.original() == output)
-                    {
-                        plan.existing.insert(output.clone(), eq.node_name().into());
-                        continue;
-                    }
                     let mut s = self.eq.settings.clone();
                     if !self.session.prefs.auto_eq {
                         s.bypass = true;
@@ -206,7 +214,15 @@ impl App {
                     s
                 }
             };
-            plan.outputs.insert(output.clone(), settings);
+            // The main filter already feeds this device. Apply its saved profile
+            // there instead of creating a second selectable sink for the same card.
+            if let Some((eq, primary)) = &plan.primary
+                && primary == output
+            {
+                plan.existing.insert(output.clone(), eq.clone());
+            } else {
+                plan.outputs.insert(output.clone(), settings);
+            }
         }
         if let Err(e) = self.session.matrix.submit(plan) {
             self.error = e

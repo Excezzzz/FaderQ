@@ -101,7 +101,7 @@ impl Snapshot {
             eq_custom: app.eq.custom.clone(),
             mic_custom: app.mic.custom.clone(),
             input: app.mix.input.clone(),
-            mic_on: app.mic_output.is_some(),
+            mic_on: app.mic_output.is_some() || app.session.mic_retry.is_some(),
             mic_channel: app.session.mic_channel,
             selected: app.eq.selected,
             mic_selected: app.mic.selected,
@@ -123,6 +123,8 @@ pub struct Session {
     pub autostart: bool,
     pub no_midi: bool,
     pub next_audio: Instant,
+    pub mic_retry: Option<Instant>,
+    pub next_default_mic: Instant,
     pub audio_error: String,
     pub preview: crate::preview::Preview,
     root: Option<PathBuf>,
@@ -150,6 +152,8 @@ impl Default for Session {
             autostart: false,
             no_midi: false,
             next_audio: Instant::now(),
+            mic_retry: None,
+            next_default_mic: Instant::now(),
             audio_error: String::new(),
             notices: Default::default(),
             preview: Default::default(),
@@ -358,21 +362,12 @@ impl App {
         self.reset_pickup();
         self.session.audio_error.clear();
         self.session.next_audio = Instant::now();
-        if saved.mic_on && self.session.prefs.restore_mic && self.mic_output.is_none() {
-            self.mix.refresh_sync(true);
-            if self.mix.inputs.iter().any(|(id, _)| id == &self.mix.input) {
-                match crate::output::Output::microphone(
-                    &self.mic.settings,
-                    &self.mix.input,
-                    saved.mic_channel,
-                ) {
-                    Ok(out) => self.mic_output = Some(out),
-                    Err(e) => self.error = e,
-                }
-            } else {
-                self.error = "Saved microphone unavailable. No other input was selected.".into();
-            }
-        }
+        self.session.mic_retry = (saved.mic_on
+            && self.session.prefs.restore_mic
+            && self.mic_output.is_none()
+            && !self.mix.input.is_empty())
+        .then(Instant::now);
+        self.session.next_default_mic = Instant::now();
         Ok(())
     }
     pub fn switch_profile(&mut self, name: &str) -> Result<(), String> {

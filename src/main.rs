@@ -462,14 +462,29 @@ impl App {
             }
             ctx.request_repaint_after(Duration::from_millis(40));
         }
-        if cfg!(target_os = "linux")
-            && matches!(self.source, Source::Device(_))
+        // A USB Master may enumerate after the desktop starts. Keep its saved
+        // binding while using the fallback, then reconnect when it appears.
+        let master = self.mix.strips.last().map_or("", |ch| ch.key.as_str());
+        if self.session.prefs.auto_eq
+            && routing::external(master)
+            && let Some(routes) = self.output.as_ref().and_then(|o| o.routes.as_ref())
+            && routes.original() != master
+            && self.mix.sinks.iter().any(|sink| sink.key == master)
+        {
+            self.session.matrix.stop();
+            self.stop_output();
+            // Pulse reports the old EQ name briefly after the filter exits.
+            self.session.next_audio = now + Duration::from_millis(200);
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
+        if matches!(self.source, Source::Device(_))
             && self.session.prefs.auto_eq
             && self.output.is_none()
             && now >= self.session.next_audio
         {
-            self.session.next_audio = now + Duration::from_secs(5);
-            match output::Output::routed(&self.eq.settings) {
+            self.session.next_audio = now + Duration::from_secs(1);
+            let master = self.mix.strips.last().map_or("", |ch| ch.key.as_str());
+            match output::Output::routed_to(&self.eq.settings, master) {
                 Ok(o) => {
                     self.output = Some(o);
                     self.session.audio_error.clear();
@@ -479,7 +494,7 @@ impl App {
         }
         // A new profile can clear Master without recreating the running output.
         if let Some(master) = self.mix.strips.last_mut()
-            && (master.key.is_empty() || master.key.starts_with("faderq.eq."))
+            && (master.key.is_empty() || pulse::processor_node(&master.key))
             && let Some(routes) = self.output.as_ref().and_then(|o| o.routes.as_ref())
         {
             master.key = routes.original().into();
@@ -651,27 +666,65 @@ impl App {
         if matches!(self.source, Source::Device(_)) {
             self.sync_matrix();
         }
+        let now = Instant::now();
+        if let Some(retry) = self.session.mic_retry
+            && matches!(self.source, Source::Device(_))
+            && !self.session.preview.active()
+        {
+            if now >= retry {
+                match output::Output::microphone(
+                    &self.mic.settings,
+                    &self.mix.input,
+                    self.session.mic_channel,
+                ) {
+                    Ok(out) => {
+                        self.mic_output = Some(out);
+                        self.session.mic_retry = None;
+                    }
+                    Err(e) => {
+                        self.session.mic_retry = Some(now + Duration::from_secs(1));
+                        self.error = e;
+                    }
+                }
+            }
+            if let Some(next) = self.session.mic_retry {
+                ctx.request_repaint_after(next.saturating_duration_since(now));
+            }
+        }
         if let Some(output) = &mut self.mic_output {
             if let Err(e) = output.update_channel(&self.mic.settings, self.session.mic_channel) {
                 self.error = e;
                 self.session.preview.stop();
                 self.mic_output = None;
+                self.session.mic_retry = Some(now + Duration::from_secs(1));
             } else {
-                if let Err(e) =
-                    output.default_input(&self.mix.input, self.session.prefs.default_mic)
+                if now >= self.session.next_default_mic
+                    && let Err(e) =
+                        output.default_input(&self.mix.input, self.session.prefs.default_mic)
                 {
                     self.error = format!("Default microphone · {e}");
-                    self.session.prefs.default_mic = false;
-                    let _ = output.default_input(&self.mix.input, false);
+                    self.session.next_default_mic = now + Duration::from_secs(1);
                 }
                 ctx.request_repaint_after(output.refresh_delay(&self.mic.settings));
             }
         }
         if let Some(output) = &mut self.output {
-            match output.playback(&self.eq.settings, self.session.prefs.auto_eq) {
+            let settings = output
+                .routes
+                .as_ref()
+                .and_then(|route| {
+                    self.session.matrix.master_settings(
+                        route.original(),
+                        &self.mix.state.matrix,
+                        &self.session.active,
+                    )
+                })
+                .unwrap_or(&self.eq.settings);
+            match output.playback(settings, self.session.prefs.auto_eq) {
                 Ok(delay) => ctx.request_repaint_after(delay),
                 Err(e) => {
                     self.session.audio_error = e;
+                    self.session.matrix.stop();
                     self.output = None;
                     self.session.next_audio = Instant::now();
                 }

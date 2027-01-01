@@ -317,9 +317,9 @@ pub struct Recording {
 }
 
 pub fn mic_stream() -> Result<(u64, u32), String> {
-    let own = format!("faderq.mic.{}.in", std::process::id());
+    let own = "faderq.mic.in";
     let found = query!(get_source_output_info_list, v, {
-        (v.proplist.get_str("node.name").as_deref() == Some(own.as_str()))
+        (v.proplist.get_str("node.name").as_deref() == Some(own))
             .then(|| {
                 v.proplist
                     .get_str("object.serial")?

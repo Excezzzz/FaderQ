@@ -66,7 +66,7 @@ impl Mirror {
                 .strip_prefix(&prefix)
                 .and_then(|n| n.parse::<u64>().ok())
                 .is_some_and(|n| target == &format!("{prefix}{n}"))
-                || target == &format!("faderq.eq.{pid}")
+                || target == "faderq.eq"
                 || (!target.is_empty()
                     && !crate::pulse::processor_node(target)
                     && target
@@ -147,7 +147,7 @@ fn config(name: &str, source: Option<&str>, sink: Option<&str>, path: &str) -> S
         (
             "FaderQ Mic",
             format!(
-                r#"node.name = "{name}.in" node.passive = true stream.dont-remix = false channelmix.disable = false target.object = "{source}" node.dont-fallback = true"#
+                r#"node.name = "{name}.in" node.passive = true stream.dont-remix = false channelmix.disable = false target.object = "{source}" node.dont-fallback = true node.linger = true"#
             ),
             format!(
                 r#"node.name = "{name}" media.class = Audio/Source audio.channels = 2 audio.position = [ FL FR ] priority.session = 1"#
@@ -305,11 +305,19 @@ impl Output {
         Self::spawn_named(settings, None, Some(sink), MicChannel::Stereo, name)
     }
 
-    pub fn routed(settings: &Settings) -> Result<Self, String> {
-        let original = crate::routing::output_target()?;
+    pub fn routed_to(settings: &Settings, master: &str) -> Result<Self, String> {
+        let default = crate::routing::output_target()?;
+        let original = if crate::routing::external(master)
+            && master != default
+            && crate::pulse::sinks()?.iter().any(|sink| sink.key == master)
+        {
+            master.to_owned()
+        } else {
+            default.clone()
+        };
         let mut out = Self::spawn(settings, None, Some(&original), MicChannel::Stereo)?;
         let mut routes = crate::routing::Routes::new(&out.name, original)?;
-        routes.processing(true)?;
+        routes.claim(default)?;
         out.routes = Some(routes);
         Ok(out)
     }
@@ -347,6 +355,11 @@ impl Output {
         source: &str,
         channel: MicChannel,
     ) -> Result<Self, String> {
+        // A saved device may be offline. Never resolve a stale numeric ID,
+        // a monitor, or another processor as the microphone.
+        if !crate::routing::external(source) || source.parse::<u64>().is_ok() {
+            return Err(crate::i18n::t("Invalid microphone", "Недопустимый микрофон").into());
+        }
         Self::spawn(settings, Some(source), None, channel)
     }
     fn spawn(
@@ -355,11 +368,13 @@ impl Output {
         sink: Option<&str>,
         channel: MicChannel,
     ) -> Result<Self, String> {
-        let name = format!(
-            "faderq.{}.{}",
-            if source.is_some() { "mic" } else { "eq" },
-            std::process::id()
-        );
+        // Stable names let WirePlumber and clients reuse their device selection.
+        let name = if source.is_some() {
+            "faderq.mic"
+        } else {
+            "faderq.eq"
+        }
+        .to_owned();
         Self::spawn_named(settings, source, sink, channel, name)
     }
     fn spawn_named(
