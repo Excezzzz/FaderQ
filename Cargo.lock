@@ -822,7 +822,7 @@ dependencies = [
 
 [[package]]
 name = "faderq"
-version = "1.0.13"
+version = "1.0.14"
 dependencies = [
  "ashpd",
  "cc",

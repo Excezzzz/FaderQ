@@ -13,6 +13,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 enum kind { NODE, PORT, LINK, CLIENT };
@@ -21,7 +22,8 @@ struct object {
     enum kind kind;
     uint32_t id;
     uint64_t serial;
-    bool failed;
+    uint64_t retry_at;
+    unsigned failures;
     struct pw_properties *props;
 };
 // Publish both linear channel gains at once. The control loop owns the
@@ -86,9 +88,29 @@ static struct object *named(const char *name) {
             return o;
     return NULL;
 }
+// Keep the earliest deadline. Continuous registry churn must not starve
+// discovery, and a quiet registry must still wake up after a failed link.
+static uint64_t wake_at;
+static uint64_t now_ms(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+static void schedule_at(uint64_t at) {
+    if (wake_at && wake_at <= at)
+        return;
+    wake_at = at;
+    struct timespec deadline = {.tv_sec = at / 1000, .tv_nsec = (at % 1000) * 1000000};
+    pw_loop_update_timer(pw_main_loop_get_loop(loop), timer, &deadline, NULL, true);
+}
 static void schedule(void) {
-    struct timespec delay = {.tv_nsec = 60000000};
-    pw_loop_update_timer(pw_main_loop_get_loop(loop), timer, &delay, NULL, false);
+    schedule_at(now_ms() + 60);
+}
+static void retry(struct object *src) {
+    src->retry_at = now_ms() + (250u << src->failures);
+    if (src->failures < 5)
+        src->failures++;
+    schedule_at(src->retry_at);
 }
 static void added(void *data, uint32_t id, uint32_t perms, const char *type, uint32_t version,
                   const struct spa_dict *props) {
@@ -317,7 +339,7 @@ static void start(struct object *src, struct object *sink) {
     schedule();
     return;
 failed:
-    src->failed = true;
+    retry(src);
     if (r->filter)
         pw_filter_destroy(r->filter);
 skip:
@@ -356,6 +378,9 @@ static void switch_ready(void) {
         pw_registry_destroy(registry, left->id);
         pw_registry_destroy(registry, right->id);
         r->switched = true;
+        struct object *src = by_serial(r->source);
+        if (src)
+            src->failures = 0;
     }
 }
 static void restore(struct route *r) {
@@ -399,6 +424,7 @@ static void dispose(struct route *r) {
 static void reconcile(void *data, uint64_t expirations) {
     (void)data;
     (void)expirations;
+    wake_at = 0;
     if (ending)
         return;
     for (struct route **p = &routes; *p;) {
@@ -415,8 +441,8 @@ static void reconcile(void *data, uint64_t expirations) {
         }
         if (!valid || (!r->switched && ++r->attempts > 35) || (r->switched && !linked)) {
             struct object *src = by_serial(r->source);
-            if (src && by_serial(r->sink))
-                src->failed = true;
+            if (src)
+                retry(src);
             if (r->switched)
                 restore(r);
             *p = r->next;
@@ -454,9 +480,13 @@ static void reconcile(void *data, uint64_t expirations) {
             continue;
         struct object *src = by_id(num(o, "link.output.node")),
                       *sink = by_id(num(o, "link.input.node"));
-        if (!src || src->failed || strcmp(prop(src, "client.api"), "jack") ||
+        if (!src || strcmp(prop(src, "client.api"), "jack") ||
             strcmp(prop(sink, "media.class"), "Audio/Sink"))
             continue;
+        if (src->retry_at > now_ms()) {
+            schedule_at(src->retry_at);
+            continue;
+        }
         struct route *r = routes;
         while (r && r->source != src->serial)
             r = r->next;

@@ -20,21 +20,17 @@ impl Bridge {
         }
     }
     pub fn poll(&mut self) {
-        if let Some(child) = &mut self.0
-            && self.1.elapsed() >= Duration::from_secs(2)
-        {
-            self.1 = Instant::now();
-            if let Ok(Some(_)) = child.try_wait() {
-                self.0 = None;
-                crate::notices::post(
-                    crate::i18n::t(
-                        "JACK routing unavailable. Check PipeWire and restart FaderQ.",
-                        "Маршрутизация JACK недоступна. Проверьте PipeWire и перезапустите FaderQ.",
-                    ),
-                    true,
-                );
-            }
+        if self.1.elapsed() < Duration::from_secs(2) {
+            return;
         }
+        self.1 = Instant::now();
+        if let Some(child) = &mut self.0 {
+            if !matches!(child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            self.0 = None;
+        }
+        *self = Self::start();
     }
 }
 impl Drop for Bridge {
