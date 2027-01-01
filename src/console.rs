@@ -710,6 +710,45 @@ fn level_label(level: f32) -> String {
     }
 }
 
+fn mute_button(ui: &mut Ui, mute: Rect, i: usize, muted: bool, s: f32) -> bool {
+    let pal = crate::theme::palette(ui.ctx());
+    let p = ui.painter().clone();
+    let action = ui
+        .interact(mute, Id::new(("channel-mute", i)), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let red = C::from_rgb(235, 90, 75);
+    p.rect_filled(
+        mute,
+        4. * s,
+        if muted {
+            red
+        } else if action.hovered() {
+            pal.hover
+        } else {
+            pal.surface
+        },
+    );
+    p.rect_stroke(
+        mute,
+        4. * s,
+        Stroke::new(s, if muted { red } else { pal.line }),
+        StrokeKind::Inside,
+    );
+    text(
+        &p,
+        mute.center(),
+        Align2::CENTER_CENTER,
+        if muted {
+            tr("Muted", "Заглушён")
+        } else {
+            tr("Mute", "Без звука")
+        },
+        14. * s,
+        if muted { C::BLACK } else { pal.fg },
+    );
+    action.clicked()
+}
+
 pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
     let pal = crate::theme::palette(ui.ctx());
     let (mut r, _) = ui.allocate_exact_size(
@@ -955,7 +994,7 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                     at(109.),
                     Align2::CENTER_CENTER,
                     if m.is_auto(i) {
-                        tr("Available", "Свободен")
+                        tr("Idle", "Ожидание")
                     } else {
                         tr("Offline", "Неактивен")
                     },
@@ -979,6 +1018,12 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                     Stroke::new(s, pal.track),
                     StrokeKind::Inside,
                 );
+            }
+            if !master
+                && !c.key.is_empty()
+                && mute_button(ui, row(r.bottom() - 106. * s), i, c.muted, s)
+            {
+                m.mute(i);
             }
             continue;
         }
@@ -1215,41 +1260,7 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                 route = Some((i, item.key));
             }
         }
-        let mute = row(r.bottom() - 106. * s);
-        let action = ui
-            .interact(mute, Id::new(("channel-mute", i)), Sense::click())
-            .on_hover_cursor(CursorIcon::PointingHand);
-        let red = C::from_rgb(235, 90, 75);
-        p.rect_filled(
-            mute,
-            4. * s,
-            if c.muted {
-                red
-            } else if action.hovered() {
-                pal.hover
-            } else {
-                pal.surface
-            },
-        );
-        p.rect_stroke(
-            mute,
-            4. * s,
-            Stroke::new(s, if c.muted { red } else { pal.line }),
-            StrokeKind::Inside,
-        );
-        text(
-            &p,
-            mute.center(),
-            Align2::CENTER_CENTER,
-            if c.muted {
-                tr("Muted", "Заглушён")
-            } else {
-                tr("Mute", "Без звука")
-            },
-            14. * s,
-            if c.muted { C::BLACK } else { pal.fg },
-        );
-        if action.clicked() {
+        if mute_button(ui, row(r.bottom() - 106. * s), i, c.muted, s) {
             m.mute(i);
         }
         let scroll = if resp.hovered() && (!layout.overflow() || ui.input(|v| v.modifiers.alt)) {

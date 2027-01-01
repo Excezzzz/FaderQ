@@ -165,7 +165,7 @@ pub struct Mixer {
     activity_tick: Option<Instant>,
     playback: BTreeMap<String, Duration>,
     rank_on_load: bool,
-    dismissed: BTreeSet<String>,
+    pub(crate) dismissed: BTreeSet<String>,
     refresh: Option<Instant>,
     write: Option<Instant>,
 
@@ -427,6 +427,7 @@ impl Mixer {
         let master = self.strips.len() - 1;
         if i < master {
             // Explicitly choosing the current application pins it in place too.
+            self.dismissed.remove(&ch.key);
             self.state.auto_keys.remove(&ch.key);
             if let Some(j) = self.strips[..master]
                 .iter()
@@ -499,7 +500,7 @@ impl Mixer {
         }
         self.state.boot = boot;
         for i in 0..self.channel_count() {
-            if self.is_auto(i) && !self.state.activity.contains_key(&self.strips[i].key) {
+            if self.is_auto(i) {
                 self.free_slot(i);
             }
         }
@@ -507,6 +508,13 @@ impl Mixer {
         self.playback.clear();
         self.rank_on_load = true;
         self.dismissed.clear();
+    }
+
+    pub fn resume_profile(&mut self, dismissed: BTreeSet<String>) {
+        self.activity_tick = None;
+        self.playback.clear();
+        self.rank_on_load = false;
+        self.dismissed = dismissed;
     }
 
     fn observe_activity(&mut self, now: Instant) {
@@ -613,8 +621,6 @@ impl Mixer {
         self.apps = channels(streams, false);
         self.match_locked_builds();
         if self.live {
-            self.dismissed
-                .retain(|key| self.apps.iter().any(|a| &a.key == key));
             self.observe_activity(Instant::now());
         }
         self.sinks = channels(sinks, true);
@@ -662,6 +668,12 @@ impl Mixer {
                     self.pan_target = None;
                 }
                 self.baseline.remove(&c.key);
+                if i != master
+                    && self.live
+                    && let Some(&muted) = self.state.mutes.get(&c.key)
+                {
+                    c.muted = muted;
+                }
                 c.playing = false;
                 c.ids.clear();
                 c.widths.clear();
@@ -680,25 +692,28 @@ impl Mixer {
     }
     fn fill_and_restore(&mut self, mut restore: Vec<(usize, Vec<String>)>) {
         let master = self.strips.len() - 1;
-        for a in &self.apps {
-            if self.live
-                && (self.dismissed.contains(&a.key)
-                    || (!a.playing && !self.state.activity.contains_key(&a.key)))
+        for index in 0..self.apps.len() {
+            let a = &self.apps[index];
+            if (self.live && (self.dismissed.contains(&a.key) || !a.playing))
+                || self.strips[..master].iter().any(|c| c.key == a.key)
             {
                 continue;
             }
-            if !self.strips[..master].iter().any(|c| c.key == a.key)
-                // All returning apps have already reclaimed their channels in merge.
-                && let Some(i) = (0..master)
-                    .filter(|&i| self.is_auto(i) && (self.strips[i].ids.is_empty() ||
-                        (self.live && a.playing && !self.strips[i].playing)))
-                    .min_by_key(|&i| {
-                        let c = &self.strips[i];
-                        !self.live && !c.key.is_empty()
-                    })
-            {
+            // Live assignments last for this run, even between short playback bursts.
+            let slot = (0..master)
+                .filter(|&i| {
+                    self.is_auto(i)
+                        && if self.live {
+                            self.strips[i].key.is_empty()
+                        } else {
+                            self.strips[i].ids.is_empty()
+                        }
+                })
+                .min_by_key(|&i| !self.strips[i].key.is_empty());
+            if let Some(i) = slot {
                 restore.retain(|(slot, _)| *slot != i);
-                self.state.auto_keys.remove(&self.strips[i].key);
+                self.free_slot(i);
+                let a = &self.apps[index];
                 self.strips[i] = a.clone();
                 self.state.auto_keys.insert(a.key.clone());
                 restore.push((i, vec![]));
@@ -745,12 +760,15 @@ impl Mixer {
         }
         self.invalidate_read();
         let key = &self.strips[i].key;
-        if self.live && !self.strips[i].ids.is_empty() {
-            self.dismissed.insert(key.clone());
+        if self.live {
+            if !key.is_empty() {
+                self.dismissed.insert(key.clone());
+            }
+        } else {
+            self.state.levels.remove(key);
+            self.state.pans.remove(key);
+            self.state.mutes.remove(key);
         }
-        self.state.levels.remove(key);
-        self.state.pans.remove(key);
-        self.state.mutes.remove(key);
         self.free_slot(i);
         if !self.live {
             self.state.empty.insert(i);
@@ -1029,6 +1047,11 @@ impl Mixer {
     }
     pub fn mute(&mut self, i: usize) {
         if self.strips[i].ids.is_empty() {
+            if self.live && i < self.channel_count() && !self.strips[i].key.is_empty() {
+                let c = &mut self.strips[i];
+                c.muted = !c.muted;
+                self.state.mutes.insert(c.key.clone(), c.muted);
+            }
             return;
         }
         let c = &self.strips[i];

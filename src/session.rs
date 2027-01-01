@@ -133,6 +133,7 @@ pub struct Session {
     lock: Option<File>,
     db: Option<rusqlite::Connection>,
     pub profiles: Vec<String>,
+    inactive_profiles: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     pub active: String,
     pub draft: String,
     pub settings_tab: usize,
@@ -163,6 +164,7 @@ impl Default for Session {
             lock: None,
             db: None,
             profiles: vec![],
+            inactive_profiles: Default::default(),
             active: "Default".into(),
             draft: String::new(),
             settings_tab: 0,
@@ -330,6 +332,10 @@ impl App {
             write(db, name, &saved, false)?;
             self.session.matrix.stop();
             self.mix.release();
+            self.session.inactive_profiles.insert(
+                self.session.active.clone(),
+                std::mem::take(&mut self.mix.dismissed),
+            );
         }
         self.session.active = name.into();
         self.session.last = None;
@@ -360,12 +366,16 @@ impl App {
         self.mix.pan_target = None;
         self.mix.state = saved.mix;
         if matches!(self.source, crate::Source::Device(_)) {
-            self.mix.begin_session(
-                std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned(),
-            );
+            if let Some(dismissed) = self.session.inactive_profiles.remove(name) {
+                self.mix.resume_profile(dismissed);
+            } else {
+                self.mix.begin_session(
+                    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+                        .unwrap_or_default()
+                        .trim()
+                        .to_owned(),
+                );
+            }
         }
         self.reset_pickup();
         self.session.audio_error.clear();
@@ -460,6 +470,9 @@ impl App {
             .map_err(err)?;
         }
         tx.commit().map_err(err)?;
+        if action == "Delete" {
+            self.session.inactive_profiles.remove(name);
+        }
         if let Some((old, new)) = reference_change {
             for mix in std::iter::once(&mut self.mix.state)
                 .chain(self.session.last.as_mut().map(|saved| &mut saved.mix))

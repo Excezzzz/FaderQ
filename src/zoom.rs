@@ -106,7 +106,10 @@ mod feedback {
         let master = mix.channel_count();
         if i == 8 {
             message(i, mix.strips[master].muted)
-        } else if i >= master || mix.strips[i].ids.is_empty() {
+        } else if i >= master
+            || (mix.strips[i].ids.is_empty() && !mix.is_auto(i) && !mix.strips[i].muted)
+            || mix.strips[i].key.is_empty()
+        {
             [0x80, 16 + i as u8, 64]
         } else {
             message(i, mix.strips[i].muted)
@@ -197,7 +200,7 @@ mod feedback {
                 let channel = |idx: usize| {
                     mix.strips
                         .get(idx)
-                        .filter(|c| idx < mix.channel_count() && !c.ids.is_empty())
+                        .filter(|c| idx < mix.channel_count() && !c.key.is_empty())
                 };
                 let packet = if custom {
                     led_packet(mix, i)
