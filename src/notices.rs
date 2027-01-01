@@ -538,7 +538,8 @@ impl Center {
                                 self.install_prompt();
                             }
                         } else if ui
-                            .add(crate::theme::action(
+                            .add(crate::icons::action(
+                                crate::icons::Icon::Reset,
                                 t("Check for updates", "Проверить обновления"),
                                 s,
                             ))

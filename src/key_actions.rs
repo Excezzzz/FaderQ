@@ -223,7 +223,11 @@ fn visit(app: &App, mut add: impl FnMut(&str, &dyn Fn() -> String, Command)) {
         add(id, &|| t(en, ru).into(), cmd);
     }
 
-    for page in 0..=app.last_fader_page() {
+    for page in 0..=app
+        .last_fader_page()
+        .max(app.eq.last_page(app.bank_width()))
+        .max(app.mic.last_page(app.bank_width()))
+    {
         let n = page + 1;
         add(
             &format!("faders.page.{n}"),
@@ -406,7 +410,7 @@ pub fn run(app: &mut App, id: &str) {
         Command::StopSounds => app.session.soundpad.stop_all(),
         Command::Settings => crate::panel::open_settings(app, 0),
         Command::SoundPage(page) => app.session.soundpad.set_page(page),
-        Command::FaderPage(page) => app.set_fader_page(page),
+        Command::FaderPage(page) => app.select_bank(page),
         Command::SelectPan(arrow) => app.mix.select_pan(arrow),
         Command::Jog(dir) => app.mix.jog(dir, app.session.prefs.fine),
         Command::AutoLevel => app.mic.settings.fx.auto_level ^= true,

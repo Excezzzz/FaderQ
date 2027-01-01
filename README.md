@@ -16,7 +16,7 @@ On Linux, FaderQ EQ initially becomes the temporary system output. Apps that fol
 
 ## Screenshots
 
-| Soundpad · Linux 1.0.19 | Keyboard shortcuts · Linux 1.0.19 |
+| Soundpad · Linux 1.0.20 | Keyboard shortcuts · Linux 1.0.20 |
 | --- | --- |
 | [![Soundpad](docs/images/soundpad.png)](docs/images/soundpad.png) | [![Keyboard shortcuts](docs/images/keyboard.png)](docs/images/keyboard.png) |
 
@@ -40,7 +40,7 @@ Start with eight channels and add up to 64. Use the lock beside a channel to res
 
 Zoom R8 was tested on EndeavourOS with PipeWire. Experimental profiles include Zoom R16/R24, Korg nanoKONTROL2, AKAI MIDImix, Behringer X-Touch, X-Touch Mini and BCF2000, Novation Launch Control XL Mk1/Mk2, PreSonus FaderPort v2 and Mackie Control Universal.
 
-**Automatic strips on Linux.** FaderQ ranks playing apps by approximate playback time observed in this profile since boot. Paused streams that have never played stay out of automatic slots. Automatic assignments stay in place until you unassign them or quit FaderQ, even when playback stops or the mixer fills up. Add a strip to accommodate another app. The app’s saved mute preference follows it when it returns. Use **By activity** to reorder the mixer without moving locks or Master. An unassigned app stays out of automatic slots for this run unless you choose it manually. Playback is based on stream state, so an app continuously sending silence counts as playing.
+**Automatic strips on Linux.** FaderQ ranks playing apps by approximate playback time observed in this profile since boot. Paused streams that have never played stay out of automatic slots. Automatic assignments stay in place until you unassign them or quit FaderQ, even when playback stops or the mixer fills up. Add a strip to accommodate another app. The app’s saved mute preference follows it when it returns. Use the sort icon in Mixer to reorder the mixer without moving locks or Master. An unassigned app stays out of automatic slots for this run unless you choose it manually. Playback is based on stream state, so an app continuously sending silence counts as playing.
 
 **Custom Zoom R8 firmware on Linux.** For custom R8 builds with MIDI feedback, create an empty file named `r8-custom` in `$XDG_CONFIG_HOME/FaderQ` (normally `~/.config/FaderQ`) and reconnect MIDI. In mute mode, pads 1–8 toggle mute on the current mixer page. MASTER toggles the main output. MIDI Learn overrides these defaults. The status LEDs show red for muted and green for unmuted strips. With custom firmware 1.18, empty strips go dark when unassigned. Firmware 1.20 adds strip names and mute lights for eight banks of pads. The first pad hit after a bank change tells FaderQ which bank to display. Remove the file and reconnect MIDI to disable this mode.
 
@@ -63,7 +63,7 @@ In Inputs / Outputs, read down an application column. Select multiple outputs fo
 
 ## Keyboard shortcuts
 
-Open **Bindings** (F9) without a controller, or choose **Keyboard** with a controller attached. Search by action, select **Assign** and press Ctrl or Alt with a key. Esc cancels. Conflicts show the current owner. Linux shortcuts belong to the profile. They remain registered while FaderQ is running in the tray. Choose **Current page** to follow bank changes or a numbered slot to trigger the same pad from any view.
+Open **Bindings** (F9) without a controller, or choose **Keyboard** with a controller attached. Search by action, click its row and press Ctrl or Alt with a key. Esc cancels. Conflicts show the current owner. Linux shortcuts belong to the profile. They remain registered while FaderQ is running in the tray. Choose **Current page** to follow bank changes or a numbered slot to trigger the same pad from any view.
 
 FaderQ registers shortcuts directly with Wayland when the compositor supports the hotkey protocol, otherwise through the GlobalShortcuts desktop portal. A portal may ask for permission or let you choose a different key. On X11, FaderQ registers keys on the X server. No compositor configuration is edited. If registration fails, check notifications. Local shortcuts still work in the focused window. Desktop automation can also call `faderq --action pad.current.1` or `faderq --action sounds.stop` while the app runs.
 
@@ -73,13 +73,15 @@ Windows uses native system hotkeys for mixer and player commands. Open **Keyboar
 
 **Microphone** (F3) has a 100–400% gain control before the limiter. Use **Auto level** to even out quieter speech and **De-click** to reduce short transients. For calibration, start with silence, type and click during the second step, then speak normally. Keep gain low when monitoring.
 
+**EQ pages on Linux.** The playback and microphone EQs each have their own fader bank. With a Zoom R8, band 9 opens page 2. Use the arrows beside the MIDI range to switch pages. Master stays fixed. In the background, the controller returns to the selected mixer page.
+
 ## Soundpad on Linux
 
 Open **Soundpad** with F8. Click an empty pad or use its three-dot menu to assign a clip or microphone effect. Click a pad or press 1–9 on this page to trigger it. Each hit restarts the clip immediately. Shift-click selects a pad silently. MIDI Learn accepts a note or button CC from the selected controller. Use Page Up and Page Down to switch between eight pages of nine slots. Playback continues across pages.
 
-Click a library name to restart a preview, use the play icon to pause or resume, or click the waveform to seek. Use **Monitor** to follow the Master output or send audio directly to a specific headphone device. Previews and editor playback go only to this output. If a pinned device disconnects, monitoring waits for it to return. Normal playback also feeds **FaderQ Mic** when enabled and unmuted. Select that input in your recording app. Clip, monitor and mic levels are independent. Voice effects toggle over the current microphone settings. Effects in the same processing stage replace each other. Stop all clears active effects and playback.
+Click a library row to assign it to the selected pad. Use the play icon to preview privately, Shift-click it to restart, or click the waveform to seek. Use the scissors to trim a clip, append another sound and save a separate copy. Configure hardware and keyboard shortcuts in **Bindings** (F9). Use **Monitor** to follow the Master output or send audio directly to a specific headphone device. Previews and editor playback go only to this output. If a pinned device disconnects, monitoring waits for it to return. Normal playback also feeds **FaderQ Mic** when enabled and unmuted. Select that input in your recording app. Clip, monitor and mic levels are independent. Voice effects toggle over the current microphone settings. Effects in the same processing stage replace each other. Stop all clears active effects and playback.
 
-Drop files on a pad or use **Library → Import**. FaderQ copies files to `$XDG_CONFIG_HOME/FaderQ/Sounds` (normally `~/.config/FaderQ/Sounds`). The first two pages start with nine synthesized drum hits and nine original reaction sounds. Upgrades keep custom assignments. The FX tab includes long reverb, megaphone, underwater filtering and compressed gain. Imports support mono or stereo clips up to 32 MiB and two minutes. Pad assignments and levels are shared across profiles. Deleting a sound removes its library copy and clears all pads using it after confirmation.
+Drop files on a pad or use **Library → Import**. FaderQ copies files to `$XDG_CONFIG_HOME/FaderQ/Sounds` (normally `~/.config/FaderQ/Sounds`). The first three pages contain nine synthesized drum hits and eighteen original reaction sounds. Built-in sounds can be unassigned or edited as copies, but cannot be deleted. Upgrades keep custom assignments. The FX tab includes long reverb, megaphone, underwater filtering and compressed gain. Imports support mono or stereo clips up to 32 MiB and two minutes. Pad assignments and levels are shared across profiles. Deleting an imported or edited sound removes its library copy and clears all pads using it after confirmation.
 
 While Soundpad is focused, available controller buttons trigger slots on the visible page. Hover a marked slot to see its MIDI messages. Other views and the tray use your regular mappings. The custom R8 profile uses eight pads plus Repeat. Other profiles use track status or mute buttons when available.
 

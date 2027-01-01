@@ -144,6 +144,7 @@ pub struct Custom {
 }
 
 pub struct Eq {
+    pub page: usize,
     pub editor: bool,
     pub scroll: crate::console::StripScroll,
     pub settings: Settings,
@@ -164,6 +165,7 @@ impl Eq {
             })
             .collect();
         Self {
+            page: 0,
             editor: true,
             scroll: Default::default(),
             custom: Custom::default(),
@@ -395,10 +397,44 @@ impl Eq {
         }
         self.picked[i] = false;
     }
+    pub fn strip_count(&self) -> usize {
+        let mut end = 0;
+        for i in 0..self.settings.bands.len() {
+            end = match self.fader(i) {
+                Some(slot) => end.max(slot + 1),
+                None => end.max(FADER_SLOTS) + 1,
+            };
+        }
+        end
+    }
+    pub fn last_page(&self, width: usize) -> usize {
+        self.strip_count().saturating_sub(1) / width
+    }
+    pub fn set_page(&mut self, page: usize, width: usize) {
+        let page = page.min(self.last_page(width));
+        if self.page != page {
+            self.page = page;
+            self.picked[..self.settings.bands.len()].fill(false);
+        }
+    }
+    pub fn physical_slot(&self, slot: Option<usize>, width: usize) -> Option<usize> {
+        match slot {
+            Some(i) if i < width => {
+                self.slot(Some(self.page.min(self.last_page(width)) * width + i))
+            }
+            Some(_) => None,
+            None => self.slot(None),
+        }
+    }
     pub fn slot(&self, slot: Option<usize>) -> Option<usize> {
         match slot {
             None => Some(self.settings.bands.len()),
-            Some(k) => (0..self.settings.bands.len()).find(|&i| self.fader(i) == Some(k)),
+            Some(k) if k < FADER_SLOTS => {
+                (0..self.settings.bands.len()).find(|&i| self.fader(i) == Some(k))
+            }
+            Some(k) => (0..self.settings.bands.len())
+                .filter(|&i| self.fader(i).is_none())
+                .nth(k - FADER_SLOTS),
         }
     }
     pub fn preset(&mut self, values: &[f32]) {
@@ -446,7 +482,10 @@ pub fn receive(state: &mut crate::Monitor, eq: &mut Eq, p: &Profile, bytes: &[u8
     for (i, &value) in state.values.iter().enumerate() {
         if value != before[i]
             && let Some(t) = position(value)
-            && let Some(index) = eq.slot((p.extra.master != Some(i)).then_some(i))
+            && let Some(index) = eq.physical_slot(
+                (p.extra.master != Some(i)).then_some(i),
+                crate::banks::width(p),
+            )
         {
             eq.input(index, position(before[i]), t);
         }

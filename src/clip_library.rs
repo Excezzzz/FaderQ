@@ -2,6 +2,7 @@ use crate::i18n::t;
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     fs::{self, File},
     io::{self, Cursor, Read, Write},
     os::{
@@ -31,6 +32,7 @@ pub struct Clip {
     pub id: i64,
     pub name: String,
     pub seconds: f32,
+    pub factory: u32,
 }
 
 fn library_error(err: impl std::fmt::Display) -> String {
@@ -182,6 +184,36 @@ fn has_column(db: &Connection, column: &str) -> rusqlite::Result<bool> {
     )
 }
 
+// SHA-256 of the original kit-v2 and legacy WAV exports. IDs are independent
+// of the current pad layout and of changes to the synthesizers.
+#[rustfmt::skip]
+const ORIGINALS: [(u32, &str, &str); 24] = [
+    (1, "Drums · Kick", "de77715f3a0b3f38848ad64bdb5b99cff7f4122591f0704ca7b468f11497cd85"),
+    (2, "Drums · Snare", "317b5655358e358ecbe1aeac4206fa3d86ef61fbddf4d47223c493ecdfe0b362"),
+    (3, "Drums · Closed Hat", "83f680ef435aa41fd1e04bf0f40d170c526ae82f9f3f24e8ee96e751fa75f078"),
+    (4, "Drums · Open Hat", "83c46dbddedff4b6e035b178ac45b7e3dd7f5e97904ab9bf895fc3f9e9fce79a"),
+    (5, "Drums · Clap", "789025d09365cf180426da78f86afa0f06ccca87e3556b41abf41560fa05cb3e"),
+    (6, "Drums · Low Tom", "db470b2230d438b2b764eaeee906d8c8f56d1b8040131651eaa18f05e3dd7f2b"),
+    (7, "Drums · High Tom", "9c4097f4fed61906c27b81b8e6f6c6f911e7c942a3825476eb10932982ef6be9"),
+    (8, "Drums · Crash", "a9945206402b03f431e2b08491355662763318e825c6b50a3b7c5da340d150b7"),
+    (9, "Drums · Ride", "7f36dda1fdb907b5243eafa87cc2a6a15d924570b1c16805ac0537403421236c"),
+    (10, "Meme · Bass Boom", "994a8a2c83748895d4fbd2250f385785f0c69538493bbfd6ad799d2ea3cd2510"),
+    (11, "Meme · Fail Trombone", "193b1ddf24b73bd96f02c6eca6800550135c64c35e0a7dcbcd61eb45bd3e240f"),
+    (12, "Meme · Record Scratch", "fbc8509ad482b3f16e4f0a625493e3bb0d86ed004955953f48a43407188bde0a"),
+    (13, "Meme · Crickets", "c19b6029da83c46803a6240514b668931ea16767a2c00448f27d373439459a9c"),
+    (14, "Meme · Glitch", "6d9debd73d0f1c634c7e6a0e92566be7d046be8eca3f408aed9a95b847029271"),
+    (15, "Meme · Bonk", "cf1cc7e15c405119af9d2431e1e1ff3c4bf82d84b13c3c33a2530df39deed927"),
+    (16, "Meme · Cartoon Spring", "7d484e5055c85c0c8a05ec43746e1cdec4d1a097d52484fe7001e24e2320c197"),
+    (17, "Meme · Error Buzzer", "bd6c8336be92577e207e22f37e1a1bb75a3aedbd0ee179fc15c4e0c1afe6d6bd"),
+    (18, "Meme · Bubble Pop", "735f7d0680712814ace8ccfb4dcc3750cb5b5ae8f67c0c962526bf65e7d345a6"),
+    (101, "Air Sweep", "a07544aa8e3aa7647f1e5abf1bde1e2c7b065719f029727070b542e138ed3422"),
+    (102, "Pop", "d5d7b8df479c5fdf95c6da55bfb336de38f18052abe29e0fcca5798054cf24b3"),
+    (103, "Dry Rimshot", "2dee7f4013d09f4ea190ff2f5ae7df2af33005db6a9e60cfefec551e7e87885b"),
+    (104, "Shutter", "ba2474cf9b985ae2952ae8dabef9832adac1881c8136ffe5d5b32e25736b5271"),
+    (105, "Buzzer", "10f43eb63366cd58916691d4a1da6b11c560baf741e7709acbf754c22f1ee05a"),
+    (106, "Impact", "d1f34cd275e5492ea2cb2c60fcaf4ec4d9b84309f025201ef8ea798b8958247c"),
+];
+
 fn database() -> Result<Connection, String> {
     let sounds = folder()?;
     let path = sounds.with_file_name("sound.db");
@@ -201,12 +233,33 @@ fn database() -> Result<Connection, String> {
         name TEXT NOT NULL,
         seconds REAL NOT NULL,
         filename TEXT NOT NULL,
-        digest TEXT NOT NULL
+        digest TEXT NOT NULL,
+        factory INTEGER NOT NULL DEFAULT 0
     ) STRICT",
     )
     .map_err(library_error)?;
     if has_column(&db, "source").map_err(library_error)? {
         migrate(&mut db, &sounds)?;
+    }
+    if !has_column(&db, "factory").map_err(library_error)? {
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(library_error)?;
+        if !has_column(&tx, "factory").map_err(library_error)? {
+            tx.execute_batch("ALTER TABLE clips ADD COLUMN factory INTEGER NOT NULL DEFAULT 0")
+                .map_err(library_error)?;
+            // Old exports had no provenance. Adopt at most one exact match per sound.
+            // Never run this on later imports or edits, even byte-identical copies.
+            for (slot, name, digest) in ORIGINALS {
+                tx.execute(
+                    "UPDATE clips SET factory=?1 WHERE id=(
+                        SELECT min(id) FROM clips WHERE name=?2 AND digest=?3)",
+                    params![slot, name, digest],
+                )
+                .map_err(library_error)?;
+            }
+        }
+        tx.commit().map_err(library_error)?;
     }
     Ok(db)
 }
@@ -266,13 +319,14 @@ fn migrate(db: &mut Connection, path: &Path) -> Result<(), String> {
 pub fn list() -> Result<Vec<Clip>, String> {
     let db = database()?;
     let mut stmt = db
-        .prepare("SELECT id,name,seconds FROM clips ORDER BY id")
+        .prepare("SELECT id,name,seconds,factory FROM clips ORDER BY id")
         .map_err(library_error)?;
     stmt.query_map([], |row| {
         Ok(Clip {
             id: row.get(0)?,
             name: row.get(1)?,
             seconds: row.get(2)?,
+            factory: row.get(3)?,
         })
     })
     .map_err(library_error)?
@@ -332,10 +386,20 @@ fn store(name: &str, seconds: f32, ext: &str, bytes: &[u8]) -> Result<Clip, Stri
         id: db.last_insert_rowid(),
         name: name.into(),
         seconds,
+        factory: 0,
     })
 }
 
 pub fn save_edit(name: &str, pcm: &[f32]) -> Result<Clip, String> {
+    store(
+        name,
+        pcm.len() as f32 / (2 * RATE) as f32,
+        "wav",
+        &wav(pcm)?,
+    )
+}
+
+fn wav(pcm: &[f32]) -> Result<Vec<u8>, String> {
     if pcm.len() > RATE * MAX_SECONDS * 2 {
         return Err(t("Clip exceeds 2 minutes", "Звук длиннее 2 минут").into());
     }
@@ -363,7 +427,89 @@ pub fn save_edit(name: &str, pcm: &[f32]) -> Result<Clip, String> {
         let value = (sample.clamp(-1., 1.) * 32768.).round() as i16;
         wav.extend_from_slice(&value.to_le_bytes());
     }
-    store(name, pcm.len() as f32 / (2 * RATE) as f32, "wav", &wav)
+    Ok(wav)
+}
+
+// Keep new files temporary until the layout and installation marker commit.
+pub struct FactoryFiles {
+    // Drop temporary /proc/self/fd paths before closing their directory.
+    files: Vec<TempPath>,
+    sounds: Sounds,
+    existing: HashMap<u32, (i64, String, String)>,
+}
+
+impl FactoryFiles {
+    pub fn open(db: &Connection) -> Result<Self, String> {
+        let existing = db
+            .prepare("SELECT factory,id,filename,digest FROM clips WHERE factory<>0")
+            .map_err(library_error)?
+            .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))
+            .map_err(library_error)?
+            .collect::<Result<_, _>>()
+            .map_err(library_error)?;
+        Ok(Self {
+            existing,
+            sounds: Sounds::open(&folder()?).map_err(library_error)?,
+            files: Vec::new(),
+        })
+    }
+
+    pub fn ensure(
+        &mut self,
+        db: &Connection,
+        slot: u32,
+        render: impl FnOnce() -> (String, Vec<f32>),
+    ) -> Result<i64, String> {
+        let existing = self.existing.remove(&slot);
+        if let Some((id, path, digest)) = &existing {
+            match self.sounds.read(path) {
+                Ok(bytes) if checksum(&bytes) == *digest => return Ok(*id),
+                Ok(_) => (),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                    ) => {}
+                Err(e) => return Err(library_error(e)),
+            }
+        }
+        // Never overwrite or unlink a replaced file. Keep the row ID for pad bindings.
+        let (name, pcm) = render();
+        let bytes = wav(&pcm)?;
+        let file = self
+            .sounds
+            .write(&name, "wav", &bytes)
+            .map_err(library_error)?;
+        let seconds = pcm.len() as f32 / (2 * RATE) as f32;
+        let digest = checksum(&bytes);
+        let id = if let Some((id, ..)) = existing {
+            db.execute(
+                "UPDATE clips SET seconds=?1,filename=?2,digest=?3 WHERE id=?4",
+                params![seconds, filename(&file), digest, id],
+            )
+            .map_err(library_error)?;
+            id
+        } else {
+            db.execute(
+                "INSERT INTO clips(name,seconds,filename,digest,factory) VALUES (?1,?2,?3,?4,?5)",
+                params![name, seconds, filename(&file), digest, slot],
+            )
+            .map_err(library_error)?;
+            db.last_insert_rowid()
+        };
+        self.files.push(file);
+        Ok(id)
+    }
+
+    pub fn changed(&self) -> bool {
+        !self.files.is_empty()
+    }
+
+    pub fn keep(mut self) {
+        for file in &mut self.files {
+            file.disable_cleanup(true);
+        }
+    }
 }
 
 fn entry(db: &Connection, id: i64) -> Result<(String, String), String> {
@@ -395,8 +541,17 @@ pub fn delete(id: i64) -> Result<(), String> {
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(library_error)?;
     let (filename, digest) = entry(&tx, id)?;
-    tx.execute("DELETE FROM clips WHERE id=?1", [id])
-        .map_err(library_error)?;
+    if tx
+        .execute("DELETE FROM clips WHERE id=?1 AND factory=0", [id])
+        .map_err(library_error)?
+        == 0
+    {
+        return Err(t(
+            "Built-in sounds cannot be deleted",
+            "Встроенные звуки нельзя удалить",
+        )
+        .into());
+    }
     Sounds::open(&folder()?)
         .and_then(|s| s.remove(&filename, &digest))
         .map_err(library_error)?;

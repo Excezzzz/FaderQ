@@ -299,35 +299,157 @@ fn pick() -> Result<Vec<PathBuf>, String> {
             .unwrap_or_default())
     })
 }
-// SHA-256 of the six original save_edit WAVs. Names alone are ambiguous
-// because the library also accepts imports such as Pop.wav and Impact.wav.
-const OLD_STARTERS: [(&str, &str); 6] = [
-    (
-        "Air Sweep",
-        "a07544aa8e3aa7647f1e5abf1bde1e2c7b065719f029727070b542e138ed3422",
-    ),
-    (
-        "Buzzer",
-        "10f43eb63366cd58916691d4a1da6b11c560baf741e7709acbf754c22f1ee05a",
-    ),
-    (
-        "Dry Rimshot",
-        "2dee7f4013d09f4ea190ff2f5ae7df2af33005db6a9e60cfefec551e7e87885b",
-    ),
-    (
-        "Impact",
-        "d1f34cd275e5492ea2cb2c60fcaf4ec4d9b84309f025201ef8ea798b8958247c",
-    ),
-    (
-        "Pop",
-        "d5d7b8df479c5fdf95c6da55bfb336de38f18052abe29e0fcca5798054cf24b3",
-    ),
-    (
-        "Shutter",
-        "ba2474cf9b985ae2952ae8dabef9832adac1881c8136ffe5d5b32e25736b5271",
-    ),
-];
+// Retain the original renderer for profiles that shipped with the six starters.
+mod legacy {
+    use std::f32::consts::TAU;
 
+    const RATE: usize = 48_000;
+    type Effect = fn(f32, f32, f32) -> f32;
+
+    /// Lazily render each starter as interleaved left/right samples at 48 kHz.
+    pub fn sounds() -> impl Iterator<Item = (&'static str, Vec<f32>)> {
+        let effects: [(&str, usize, f32, Effect); 6] = [
+            ("Air Sweep", 610, 0.68, sweep),
+            ("Pop", 145, 0.66, pop),
+            ("Dry Rimshot", 165, 0.78, rim),
+            ("Shutter", 265, 0.74, shutter),
+            ("Buzzer", 360, 0.40, buzzer),
+            ("Impact", 550, 0.76, impact),
+        ];
+        effects
+            .into_iter()
+            .map(|(name, ms, peak, effect)| (name, render(ms * RATE / 1000, peak, effect)))
+    }
+
+    // A difference of low-pass filters gives the noise a soft, airy band.
+    struct Noise {
+        seed: u32,
+        fast: f32,
+        slow: f32,
+    }
+
+    impl Noise {
+        fn new(seed: u32) -> Self {
+            Self {
+                seed,
+                fast: 0.0,
+                slow: 0.0,
+            }
+        }
+
+        fn next(&mut self, cutoff: f32) -> f32 {
+            self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let white = self.seed as f32 / 2147483648.0 - 1.0;
+            self.fast += cutoff * (white - self.fast);
+            self.slow += 0.14 * cutoff * (self.fast - self.slow);
+            self.fast - self.slow
+        }
+    }
+
+    fn render(frames: usize, peak: f32, effect: Effect) -> Vec<f32> {
+        let mut mid = Noise::new(73);
+        let mut side = Noise::new(971);
+        let mut samples = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            let t = i as f32 / RATE as f32;
+            let remaining = (frames - 1 - i) as f32 / RATE as f32;
+            let fade = rise(t / 0.0007) * rise(remaining / 0.018);
+            let cutoff = 0.10 + 0.52 * (-35.0 * (t - 0.31).powi(2)).exp();
+            let center = mid.next(cutoff);
+            let width = 0.32 * side.next(cutoff);
+            for noise in [center + width, center - width] {
+                samples.push(fade * effect(t, noise, remaining));
+            }
+        }
+
+        // One gain for both channels preserves the stereo image.
+        let max = samples.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+        let gain = peak / max.max(f32::EPSILON);
+        for sample in &mut samples {
+            *sample *= gain;
+        }
+        samples
+    }
+
+    fn rise(x: f32) -> f32 {
+        let x = x.clamp(0.0, 1.0);
+        x * x * (3.0 - 2.0 * x)
+    }
+
+    fn hit(t: f32, decay: f32) -> f32 {
+        rise(t / 0.0008) * (-t / decay).exp()
+    }
+
+    fn wave(cycles: f32) -> f32 {
+        (TAU * cycles).sin()
+    }
+
+    fn sweep(t: f32, noise: f32, remaining: f32) -> f32 {
+        noise * rise(t / 0.34) * rise(remaining / 0.27)
+    }
+
+    fn pop(t: f32, noise: f32, _: f32) -> f32 {
+        let phase = 185.0 * t + 6.8 * (1.0 - (-86.0 * t).exp());
+        hit(t, 0.022) * wave(phase) + 0.55 * hit(t, 0.004) * noise
+    }
+
+    fn rim(t: f32, noise: f32, _: f32) -> f32 {
+        hit(t, 0.023) * wave(476.0 * t)
+            + hit(t, 0.012) * (0.72 * wave(1613.0 * t) + 0.46 * wave(2387.0 * t))
+            + 3.2 * hit(t, 0.006) * noise
+    }
+
+    fn shutter(t: f32, noise: f32, _: f32) -> f32 {
+        let latch = |delay: f32, hz: f32| {
+            let x = (t - delay).max(0.0);
+            hit(x, 0.006) * (noise * 3.0 + wave(hz * x)) + 0.4 * hit(x, 0.016) * wave(hz * 0.29 * x)
+        };
+        latch(0.0, 1480.0)
+            + 0.55 * latch(0.018, 2140.0)
+            + 0.85 * latch(0.098, 845.0)
+            + 0.32 * latch(0.113, 1270.0)
+            + 0.6 * noise * rise(t / 0.045) * rise((0.108 - t) / 0.02)
+    }
+
+    fn buzzer(t: f32, noise: f32, remaining: f32) -> f32 {
+        let phase = 112.0 * t + 0.045 * wave(36.0 * t);
+        let buzz = (2.8 * wave(phase) + 0.6 * wave(phase * 2.0)).tanh();
+        rise(t / 0.008)
+            * rise(remaining / 0.045)
+            * (buzz * (0.8 + 0.2 * wave(29.0 * t)) + 0.22 * noise)
+    }
+
+    fn impact(t: f32, noise: f32, _: f32) -> f32 {
+        let phase = 49.0 * t + 4.1 * (1.0 - (-42.0 * t).exp());
+        hit(t, 0.089) * (wave(phase) + 0.32 * wave(phase * 2.03))
+            + noise * (2.8 * hit(t, 0.009) + 0.66 * hit(t, 0.068))
+    }
+}
+
+// Persistent slot IDs follow the original export order, independent of pad assignments.
+// Append new sounds without renumbering existing ones.
+const LEGACY: usize = 101;
+fn factory_sound(slot: usize) -> (String, Vec<f32>) {
+    let (prefix, sound) = match slot {
+        1..=9 => ("Drums · ", starters::drums().nth(slot - 1)),
+        10..=18 => ("Meme · ", starters::memes().nth(slot - 10)),
+        19..=27 => ("Meme · ", starters::reactions().nth(slot - 19)),
+        LEGACY..=106 => ("", legacy::sounds().nth(slot - LEGACY)),
+        _ => unreachable!(),
+    };
+    let (name, pcm) = sound.expect("missing factory sound");
+    (format!("{prefix}{name}"), pcm)
+}
+
+impl crate::clip_library::Clip {
+    fn title(&self) -> &str {
+        if self.factory == 0 {
+            &self.name
+        } else {
+            clip_title(&self.name)
+        }
+    }
+}
 fn clip_title(name: &str) -> &str {
     name.strip_prefix("Drums · ")
         .or_else(|| name.strip_prefix("Meme · "))
@@ -373,66 +495,51 @@ impl Board {
         conn: &mut rusqlite::Connection,
     ) -> Result<(), Box<dyn std::error::Error>> {
         conn.execute_batch("CREATE TABLE IF NOT EXISTS soundpad_meta(key TEXT PRIMARY KEY)")?;
-        if conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM soundpad_meta WHERE key='kit-v2')",
-            [],
-            |r| r.get::<_, bool>(0),
-        )? {
-            return Ok(());
-        }
-        let mut old = HashSet::new();
-        let mut find = conn.prepare("SELECT id FROM clips WHERE name=?1 AND digest=?2")?;
-        for (name, digest) in OLD_STARTERS {
-            for id in find.query_map([name, digest], |r| r.get::<_, i64>(0))? {
-                old.insert(id?);
-            }
-        }
-        drop(find);
-
-        let drums = starters::drums().map(|(name, pcm)| (format!("Drums · {name}"), pcm));
-        let memes = starters::memes().map(|(name, pcm)| (format!("Meme · {name}"), pcm));
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let installed = |key: &str| {
+            tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM soundpad_meta WHERE key=?1)",
+                [key],
+                |r| r.get::<_, bool>(0),
+            )
+        };
+        let v3 = installed("kit-v3")?;
+        let v2 = installed("kit-v2")?;
+        let legacy =
+            installed("starters")? || self.clips.iter().any(|c| c.factory >= LEGACY as u32);
+        let mut files = lib::FactoryFiles::open(&tx)?;
         let mut layout = Layout {
             page: self.page(),
             pads: self.pads.clone(),
         };
-        for (pad, (name, pcm)) in layout.pads.iter_mut().zip(drums.chain(memes)) {
-            // save_edit commits each file separately. Reuse an interrupted
-            // export only if the decoded 16-bit samples also match.
-            let existing = self.clips.iter().find(|c| {
-                c.name == name
-                    && lib::decode(c.id).is_ok_and(|audio| {
-                        audio.len() == pcm.len()
-                            && audio
-                                .iter()
-                                .zip(&pcm)
-                                .all(|(a, b)| *a == (b * 32768.).round() / 32768.)
-                    })
-            });
-            let id = if let Some(clip) = existing {
-                clip.id
-            } else {
-                let clip = lib::save_edit(&name, &pcm)?;
-                let id = clip.id;
-                self.clips.push(clip);
-                id
-            };
-            if pad.action.is_none()
-                || matches!(pad.action, Some(Action::Clip(id)) if old.contains(&id))
-            {
-                pad.action = Some(Action::Clip(id));
+        for slot in (1..=27).chain((LEGACY..=106).filter(|_| legacy)) {
+            let id = files.ensure(&tx, slot as u32, || factory_sound(slot))?;
+            if !v3 && slot <= 3 * SLOTS && (!v2 || slot > 2 * SLOTS) {
+                let pad = &mut layout.pads[slot - 1];
+                if pad.action.is_none() {
+                    pad.action = Some(Action::Clip(id));
+                }
             }
         }
-        // Never mark an incomplete layout as installed or reassign a pad
-        // the user clears after the first successful migration.
-        let tx = conn.transaction()?;
-        tx.execute(
-            "INSERT OR REPLACE INTO soundpad VALUES(1,?1)",
-            [serde_json::to_string(&layout)?],
-        )?;
-        tx.execute("INSERT INTO soundpad_meta VALUES('kit-v2')", [])?;
+        if !v3 {
+            tx.execute(
+                "INSERT OR REPLACE INTO soundpad VALUES(1,?1)",
+                [serde_json::to_string(&layout)?],
+            )?;
+            if !v2 {
+                tx.execute("INSERT INTO soundpad_meta VALUES('kit-v2')", [])?;
+            }
+            tx.execute("INSERT INTO soundpad_meta VALUES('kit-v3')", [])?;
+        }
         tx.commit()?;
-        self.pads.clone_from(&layout.pads);
-        self.saved = Some(layout);
+        if files.changed() {
+            files.keep();
+            self.clips = lib::list()?;
+        }
+        if !v3 {
+            self.pads.clone_from(&layout.pads);
+            self.saved = Some(layout);
+        }
         Ok(())
     }
 
@@ -526,7 +633,20 @@ impl Board {
             let _ = tx.send(Reply::Imported(destination, result));
         });
     }
+    /// 0 user, 1 drums, 2 reactions, 3 original six starters.
+    pub fn factory_kind(&self, id: i64) -> usize {
+        match self.clips.iter().find(|c| c.id == id).map(|c| c.factory) {
+            Some(1..=9) => 1,
+            Some(10..=27) => 2,
+            Some(101..=106) => 3,
+            _ => 0,
+        }
+    }
+
     fn delete(&mut self, id: i64) {
+        if self.factory_kind(id) != 0 {
+            return;
+        }
         self.stop_preview();
         if self.busy {
             return;
@@ -540,7 +660,7 @@ impl Board {
     }
     fn open_editor(&mut self, id: i64) {
         self.stop_preview();
-        let Some(name) = self.clips.iter().find(|c| c.id == id).map(|c| &c.name) else {
+        let Some(name) = self.clips.iter().find(|c| c.id == id).map(|c| c.title()) else {
             return;
         };
         self.learn = false;
@@ -733,7 +853,7 @@ impl Board {
                 .clips
                 .iter()
                 .find(|c| c.id == id)
-                .map_or("…", |c| clip_title(&c.name)),
+                .map_or("…", |c| c.title()),
             Some(Action::Fx(f)) => f.name(),
             None => t("Assign", "Назначить"),
         }

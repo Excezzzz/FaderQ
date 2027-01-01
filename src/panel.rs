@@ -1,4 +1,5 @@
 use crate::i18n::t as tr;
+use crate::icons::{Icon, action, icon_button};
 use crate::{App, Event, Key, Monitor, Source};
 use eframe::egui::{Color32 as C, *};
 
@@ -247,20 +248,16 @@ pub fn show(ctx: &Context, app: &mut App) {
                 {
                     let only_keys = matches!(app.source, Source::Device(None));
                     ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(tr("Bindings", "Привязки")).font(bold(ui.ctx(), 24. * s)),
-                        );
-                        ui.add_space(16. * s);
-                        if only_keys {
-                            ui.label(tr("Keyboard", "Клавиатура"));
-                        } else {
+                        ui.label(RichText::new(tr("Bindings", "Привязки")).size(22. * s));
+                        ui.add_space(8. * s);
+                        if !only_keys {
                             let selected = if app.transport.keyboard.open {
                                 2
                             } else {
                                 usize::from(app.transport.controls)
                             };
                             let (r, _) =
-                                ui.allocate_exact_size(vec2(430., 32.) * s, Sense::hover());
+                                ui.allocate_exact_size(vec2(402., 32.) * s, Sense::hover());
                             let next = crate::theme::segments(
                                 ui,
                                 r,
@@ -280,7 +277,7 @@ pub fn show(ctx: &Context, app: &mut App) {
                             }
                         }
                     });
-                    ui.add_space(12. * s);
+                    ui.add_space(10. * s);
                     if only_keys || app.transport.keyboard.open {
                         crate::keyboard::show(ui, app, s);
                         return;
@@ -348,11 +345,18 @@ pub fn show(ctx: &Context, app: &mut App) {
                     pal.fg,
                 );
                 let sort = Rect::from_center_size(
-                    title.right_center() - vec2(84., 4.) * s,
-                    vec2(168., 31.) * s,
+                    title.right_center() - vec2(17., 4.) * s,
+                    Vec2::splat(34. * s),
                 );
-                if crate::console::button(ui, sort, tr("By activity", "По активности"), false, s)
-                    .clicked()
+                if icon_button(
+                    ui,
+                    sort,
+                    ui.id().with("sort-mixer"),
+                    Icon::Sort,
+                    tr("Sort by activity", "Сортировать по активности"),
+                    s,
+                )
+                .clicked()
                 {
                     app.mix.sort_auto();
                 }
@@ -959,8 +963,17 @@ fn header(ui: &mut Ui, app: &mut App, s: f32) {
     {
         app.error = e;
     }
-    let manage = Rect::from_center_size(at(454., 0.), vec2(100., 34.) * s);
-    if crate::console::button(ui, manage, tr("Manage", "Настроить"), false, s).clicked() {
+    let manage = Rect::from_center_size(at(420., 0.), Vec2::splat(34. * s));
+    if icon_button(
+        ui,
+        manage,
+        ui.id().with("manage-profiles"),
+        Icon::Settings,
+        tr("Manage profiles", "Управление профилями"),
+        s,
+    )
+    .clicked()
+    {
         open_settings(app, 2);
         app.session.draft.clear();
     }
@@ -972,7 +985,14 @@ pub fn open_settings(app: &mut App, tab: usize) {
     app.session.settings_open = true;
     app.session.settings_tab = tab;
 }
-fn field(ui: &mut Ui, rect: Rect, id: Id, edit: TextEdit<'_>, hint: &str, s: f32) -> Response {
+pub(crate) fn field(
+    ui: &mut Ui,
+    rect: Rect,
+    id: Id,
+    edit: TextEdit<'_>,
+    hint: &str,
+    s: f32,
+) -> Response {
     let pal = crate::theme::palette(ui.ctx());
     let mut child = ui.new_child(
         UiBuilder::new()
@@ -1031,7 +1051,7 @@ fn field_border(ui: &Ui, rect: Rect, response: &Response, s: f32) {
         .rect_stroke(rect, 6. * s, stroke, StrokeKind::Inside);
 }
 
-fn search_field(
+pub(crate) fn search_field(
     ui: &mut Ui,
     rect: Rect,
     id: Id,
@@ -1238,7 +1258,7 @@ fn profile_row(ui: &mut Ui, app: &mut App, name: &str, s: f32) {
     let pal = crate::theme::palette(ui.ctx());
     let active = name == app.session.active;
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44. * s), Sense::hover());
-    let hit = Rect::from_min_max(r.min, r.max - vec2(102. * s, 0.));
+    let hit = Rect::from_min_max(r.min, r.max - vec2(46. * s, 0.));
     let resp = ui
         .interact(hit, Id::new(("profile-row", name)), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
@@ -1272,8 +1292,17 @@ fn profile_row(ui: &mut Ui, app: &mut App, name: &str, s: f32) {
         );
     } else {
         let delete =
-            Rect::from_center_size(r.right_center() - vec2(47. * s, 0.), vec2(90., 32.) * s);
-        if crate::console::button(ui, delete, tr("Delete", "Удалить"), false, s).clicked() {
+            Rect::from_center_size(r.right_center() - vec2(20. * s, 0.), Vec2::splat(32. * s));
+        if icon_button(
+            ui,
+            delete,
+            ui.id().with(("delete-profile", name)),
+            Icon::Remove,
+            tr("Delete profile", "Удалить профиль"),
+            s,
+        )
+        .clicked()
+        {
             app.session.notices.confirm(
                 format!("{} «{name}»?", tr("Delete profile", "Удалить профиль")),
                 crate::notices::Action::Delete(name.into()),
@@ -1306,27 +1335,24 @@ fn profile_editor(ui: &mut Ui, app: &mut App, s: f32) {
         .size(14. * s)
         .color(pal.muted),
     );
-    text_field(
-        ui,
-        380. * s,
-        Id::new("profile-name"),
-        TextEdit::singleline(&mut app.session.draft).char_limit(40),
-        tr("Profile name", "Название профиля"),
-        s,
-    );
-    let name = app.session.draft.trim().to_owned();
-    ui.horizontal(|ui| {
-        for (action, caption) in [
-            ("New", tr("New", "Создать")),
-            ("Duplicate", tr("Duplicate", "Создать копию")),
-            ("Rename", tr("Rename", "Переименовать")),
+    ui.horizontal_wrapped(|ui| {
+        text_field(
+            ui,
+            340. * s,
+            Id::new("profile-name"),
+            TextEdit::singleline(&mut app.session.draft).char_limit(40),
+            tr("Profile name", "Название профиля"),
+            s,
+        );
+        let name = app.session.draft.trim().to_owned();
+        for (operation, icon, caption) in [
+            ("New", Icon::Add, tr("New", "Создать")),
+            ("Duplicate", Icon::Copy, tr("Duplicate", "Создать копию")),
+            ("Rename", Icon::Edit, tr("Rename", "Переименовать")),
         ] {
             let enabled = !name.is_empty() && !app.session.profiles.contains(&name);
-            if ui
-                .add_enabled(enabled, crate::theme::action(caption, s))
-                .clicked()
-            {
-                match app.edit_profile(action, &name) {
+            if ui.add_enabled(enabled, action(icon, caption, s)).clicked() {
+                match app.edit_profile(operation, &name) {
                     Ok(()) => app.session.draft.clear(),
                     Err(e) => app.error = e,
                 }

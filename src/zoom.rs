@@ -382,7 +382,7 @@ mod feedback {
             mix: &crate::mixer::Mixer,
             board: &crate::soundpad::Board,
             bindings: &crate::transport::Bindings,
-            offset: usize,
+            (offset, controller_page): (usize, usize),
             sound_keys: [bool; crate::soundpad::SLOTS],
         ) {
             if self.output.is_none() {
@@ -410,7 +410,7 @@ mod feedback {
             } else if bindings.banks.pads == crate::banks::Layout::Custom {
                 self.bank.unwrap_or(offset / 8)
             } else {
-                offset / 8
+                controller_page
             };
             if self.linked_page.is_some_and(|old| old != page) {
                 if out.send(&[0xbf, 81, page as u8]).is_err() {

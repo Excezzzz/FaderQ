@@ -5,6 +5,25 @@ use crate::{
 };
 use eframe::egui::*;
 
+use crate::icons::Icon as Tool;
+fn tool(ui: &mut Ui, r: Rect, kind: Tool, hint: &str, on: bool, s: f32) -> bool {
+    crate::icons::toggle_icon(
+        ui,
+        r,
+        ui.id().with((
+            "pad-tool",
+            kind as u8,
+            r.left().to_bits(),
+            r.top().to_bits(),
+        )),
+        kind,
+        hint,
+        on,
+        s,
+    )
+    .clicked()
+}
+
 fn play(ui: &mut Ui, r: Rect, playing: bool, s: f32) -> bool {
     let pal = theme::palette(ui.ctx());
     let response = ui
@@ -20,8 +39,19 @@ fn play(ui: &mut Ui, r: Rect, playing: bool, s: f32) -> bool {
         } else {
             t("Preview · monitor only", "Прослушать · только в наушниках")
         });
+    response.widget_info(|| {
+        WidgetInfo::labeled(
+            WidgetType::Button,
+            ui.is_enabled(),
+            if playing {
+                t("Pause", "Пауза")
+            } else {
+                t("Preview", "Прослушать")
+            },
+        )
+    });
     let c = r.center();
-    let ink = if response.hovered() || playing {
+    let ink = if response.hovered() || response.has_focus() || playing {
         pal.accent
     } else {
         pal.fg
@@ -206,13 +236,25 @@ impl Board {
     fn pages(&mut self, ui: &mut Ui, header: Rect, s: f32) {
         let rect = |x, w| Rect::from_min_size(header.min + vec2(x, 3.) * s, vec2(w, 32.) * s);
         let page = self.page();
-        let prev = button(ui, rect(138., 32.), "‹", false, s)
-            .on_hover_text(t("Previous page · PgUp", "Предыдущая страница · PgUp"));
-        let next = button(ui, rect(273., 32.), "›", false, s)
-            .on_hover_text(t("Next page · PgDn", "Следующая страница · PgDn"));
-        if prev.clicked() {
+        let prev = tool(
+            ui,
+            rect(138., 32.),
+            Tool::Previous,
+            t("Previous page · PgUp", "Предыдущая страница · PgUp"),
+            false,
+            s,
+        );
+        let next = tool(
+            ui,
+            rect(273., 32.),
+            Tool::Next,
+            t("Next page · PgDn", "Следующая страница · PgDn"),
+            false,
+            s,
+        );
+        if prev {
             self.set_page(page.saturating_sub(1));
-        } else if next.clicked() {
+        } else if next {
             self.set_page(page + 1);
         }
         label(
@@ -504,12 +546,24 @@ impl Board {
                 pal.muted,
             );
             if !self.busy {
-                if button(ui, rect(0., 94., 120.), t("Cancel", "Отмена"), false, s).clicked()
-                {
+                if tool(
+                    ui,
+                    rect(0., 90., 32.),
+                    Tool::Close,
+                    t("Cancel", "Отмена"),
+                    false,
+                    s,
+                ) {
                     self.confirm = None;
                 }
-                if button(ui, rect(128., 94., 128.), t("Delete", "Удалить"), true, s).clicked()
-                {
+                if tool(
+                    ui,
+                    rect(46., 90., 32.),
+                    Tool::Remove,
+                    t("Delete permanently", "Удалить навсегда"),
+                    true,
+                    s,
+                ) {
                     self.delete(id);
                 }
             }
@@ -525,12 +579,12 @@ impl Board {
         let old = if self.effects { 3 } else { self.category };
         let filter = theme::segments(
             ui,
-            rect(90., 0., 300.),
+            rect(82., 0., 320.),
             ui.id().with("clip-filter"),
             &[
                 t("All", "Все"),
                 t("Drums", "Ударные"),
-                t("Memes", "Мемы"),
+                t("Reactions", "Реакции"),
                 "FX",
             ],
             old,
@@ -543,13 +597,22 @@ impl Board {
             self.query.clear();
         }
         if !self.effects {
-            ui.put(
-                rect(402., 0., (w - 824.).clamp(40., 280.)),
-                TextEdit::singleline(&mut self.query)
-                    .hint_text(t("Search sounds", "Поиск звуков"))
-                    .font(FontId::proportional(14. * s)),
+            crate::panel::search_field(
+                ui,
+                rect(412., 0., (w - 550.).min(342.)),
+                ui.id().with("sounds-search"),
+                &mut self.query,
+                t("Search sounds", "Поиск звуков"),
+                s,
             );
-            if button(ui, rect(w - 410., 0., 112.), t("Folder", "Папка"), false, s).clicked() {
+            if tool(
+                ui,
+                rect(w - 116., 0., 32.),
+                Tool::Folder,
+                t("Open library folder", "Открыть папку библиотеки"),
+                false,
+                s,
+            ) {
                 match super::lib::folder().and_then(|path| {
                     std::process::Command::new("xdg-open")
                         .arg(path)
@@ -564,29 +627,32 @@ impl Board {
                     Err(e) => self.error = Some(e),
                 }
             }
-            if button(
-                ui,
-                rect(w - 289., 0., 152.),
-                if self.busy {
-                    "…"
-                } else {
-                    t("+ Import", "+ Импорт")
-                },
-                false,
-                s,
-            )
-            .clicked()
+            if !self.busy
+                && tool(
+                    ui,
+                    rect(w - 78., 0., 32.),
+                    Tool::Import,
+                    t("Import audio", "Импортировать аудио"),
+                    false,
+                    s,
+                )
             {
                 self.import(None)
             }
         }
-        if button(ui, rect(w - 125., 0., 125.), t("Done", "Готово"), false, s).clicked()
-            && !self.busy
+        if tool(
+            ui,
+            rect(w - 32., 0., 32.),
+            Tool::Close,
+            t("Close library", "Закрыть библиотеку"),
+            false,
+            s,
+        ) && !self.busy
         {
             self.stop_preview();
             self.chooser = false;
         }
-        let query = self.query.to_lowercase();
+        let query = self.query.trim().to_lowercase();
         let mut rows = Vec::new();
         if self.effects {
             for fx in Effect::ALL {
@@ -598,17 +664,12 @@ impl Board {
             }
         } else {
             for c in &self.clips {
-                if (self.category == 0
-                    || c.name.starts_with(if self.category == 1 {
-                        "Drums · "
-                    } else {
-                        "Meme · "
-                    }))
+                if (self.category == 0 || self.factory_kind(c.id) == self.category)
                     && c.name.to_lowercase().contains(&query)
                 {
                     rows.push((
                         Action::Clip(c.id),
-                        super::clip_title(&c.name).to_owned(),
+                        c.title().to_owned(),
                         format!("{:.2} s", c.seconds),
                     ))
                 }
@@ -630,7 +691,7 @@ impl Board {
         }
         ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
             ScrollArea::vertical()
-                .id_salt(("library", self.effects, self.category))
+                .id_salt(("library", self.effects, self.category, &query))
                 .auto_shrink([false, false])
                 .show_rows(ui, 40. * s, rows.len(), |ui, range| {
                     for n in range {
@@ -665,65 +726,94 @@ impl Board {
                                 vec2(32., 32.) * s,
                             );
                             left.x += 46. * s;
-                            let title = Rect::from_min_max(left, pos2(x - 480. * s, line.bottom()));
                             if play(ui, icon, playing, s) {
-                                self.audition(id);
-                            } else if ui
-                                .interact(title, ui.id().with(("listen", id)), Sense::click())
-                                .on_hover_cursor(CursorIcon::PointingHand)
-                                .clicked()
-                            {
-                                self.replay(id);
+                                if ui.input(|v| v.modifiers.shift) {
+                                    self.replay(id)
+                                } else {
+                                    self.audition(id)
+                                }
                             }
+                        }
+                        let title = Rect::from_min_max(left, pos2(x - 91. * s, line.bottom()));
+                        let pick = ui
+                            .interact(title, ui.id().with(("select", n)), Sense::click())
+                            .on_hover_cursor(CursorIcon::PointingHand);
+                        pick.widget_info(|| {
+                            WidgetInfo::selected(
+                                WidgetType::RadioButton,
+                                ui.is_enabled(),
+                                bound,
+                                name.as_str(),
+                            )
+                        });
+                        if pick.hovered() || pick.has_focus() {
+                            ui.painter().rect_filled(title, 4. * s, pal.hover);
                         }
                         label(
                             ui.painter(),
-                            Rect::from_min_max(left, pos2(x - 480. * s, line.bottom())),
+                            Rect::from_min_max(
+                                title.min + vec2(7. * s, 0.),
+                                pos2(x - 230. * s, line.bottom()),
+                            ),
                             name,
                             15. * s,
                             if bound { pal.accent } else { pal.fg },
                         );
-                        label(ui.painter(), area(348., 120.), detail, 13. * s, pal.muted);
-                        if let Action::Clip(id) = action
-                            && button(ui, area(248., 92.), t("Edit", "Правка"), false, s).clicked()
-                            && !self.busy
-                        {
-                            self.open_editor(*id);
+
+                        label(ui.painter(), area(97., 89.), detail, 13. * s, pal.muted);
+                        if bound {
+                            let c = area(207., 20.).center();
+                            ui.painter().add(Shape::line(
+                                vec![
+                                    c + vec2(-5., 0.) * s,
+                                    c + vec2(-1., 4.) * s,
+                                    c + vec2(6., -4.) * s,
+                                ],
+                                Stroke::new(1.45 * s, pal.accent),
+                            ));
                         }
-                        if button(
-                            ui,
-                            area(121., 119.),
+                        if pick.clicked() && !self.busy {
                             if bound {
-                                t("Unassign", "Снять")
+                                self.stop_preview();
+                                self.chooser = false;
                             } else {
-                                t("Assign", "Назначить")
-                            },
-                            bound,
-                            s,
-                        )
-                        .clicked()
-                            && !self.busy
-                        {
-                            self.assign(if bound { None } else { Some(*action) })
+                                self.assign(Some(*action));
+                            }
+                            return;
                         }
-                        if let Action::Clip(id) = action
-                            && button(ui, area(6., 105.), t("Delete", "Удалить"), false, s)
-                                .clicked()
-                            && !self.busy
-                        {
-                            self.confirm = Some(*id)
+                        if let Action::Clip(id) = *action {
+                            if tool(
+                                ui,
+                                area(48., 32.),
+                                Tool::Cut,
+                                t("Trim or append", "Обрезать или склеить"),
+                                false,
+                                s,
+                            ) && !self.busy
+                            {
+                                self.open_editor(id);
+                                return;
+                            }
+                            if self.factory_kind(id) == 0
+                                && tool(
+                                    ui,
+                                    area(9., 32.),
+                                    Tool::Remove,
+                                    t("Delete from library", "Удалить из библиотеки"),
+                                    false,
+                                    s,
+                                )
+                                && !self.busy
+                            {
+                                self.confirm = Some(id);
+                                return;
+                            }
                         }
                     }
                 });
         });
     }
-    fn detail(
-        &mut self,
-        ui: &mut Ui,
-        r: Rect,
-        s: f32,
-        controller: Option<(&str, bool, &mut crate::transport::Bindings)>,
-    ) {
+    fn detail(&mut self, ui: &mut Ui, r: Rect, s: f32) {
         let pal = theme::palette(ui.ctx());
         let i = self.selected;
         let w = r.width() / s;
@@ -732,115 +822,58 @@ impl Board {
         let action = self.pads[i].action;
         label(
             ui.painter(),
-            rect(0., 0., w - 568.),
+            rect(0., 0., w - 176.),
             &format!("{:02}   {}", i % SLOTS + 1, self.name(i)),
             18. * s,
             pal.fg,
         );
-        if let Some((port, custom, bindings)) = controller {
-            let maps = &mut bindings.pads;
-            let direct = self.pads[i]
-                .binding
-                .as_ref()
-                .filter(|(p, _)| p == crate::input::stable(port))
-                .map(|(_, key)| *key);
-            let mapped = direct.or_else(|| maps.slot_button(port, custom, i)).filter(|key|{
-                !custom || !matches!(key,super::Key::Note(9,n) if *n==44 || crate::zoom::pad(*n).is_some()) || bindings.banks.pads==crate::banks::Layout::Custom
-            });
-            let bind = match mapped {
-                Some(crate::zoom::REPEAT) if custom => "REPEAT / STOP".into(),
-                Some(crate::zoom::MASTER) if custom => "MASTER".into(),
-                Some(super::Key::Note(9, n)) if custom && crate::zoom::pad(n).is_some() => {
-                    let idx = crate::zoom::pad(n).unwrap();
-                    format!(
-                        "{} {} · {} {}",
-                        t("Bank", "Банк"),
-                        idx / 8 + 1,
-                        t("Pad", "Пэд"),
-                        idx % 8 + 1
-                    )
-                }
-                Some(key) => crate::learn::key_name(key),
-                None if custom && bindings.banks.pads == crate::banks::Layout::Sounds => {
-                    if i % SLOTS == 8 {
-                        "REPEAT / STOP".into()
-                    } else {
-                        format!("{} {}", t("Pad", "Пэд"), i % SLOTS + 1)
-                    }
-                }
-                None => t("Bind button", "Привязать").into(),
-            };
-            if button(
+        if action.is_some()
+            && tool(
                 ui,
-                rect(w - 550., 0., 140.),
-                if self.learn {
-                    if custom {
-                        t("MIXER · Press…", "MIXER · Нажмите…")
-                    } else {
-                        t("Press MIDI…", "Нажмите MIDI…")
-                    }
-                } else {
-                    &bind
-                },
-                self.learn,
+                rect(w - 32., 0., 32.),
+                Tool::Clear,
+                t("Clear pad", "Очистить пэд"),
+                false,
                 s,
             )
-            .on_hover_text(t(
-                "MIDI Learn · press a note or button",
-                "MIDI Learn · нажми ноту или кнопку",
-            ))
-            .clicked()
-            {
-                self.learn = !self.learn
-            }
-            if let Some(key) = mapped
-                && button(ui, rect(w - 405., 0., 82.), t("Reset", "Сброс"), false, s).clicked()
-            {
-                if direct.is_some() {
-                    self.pads[i].binding = None;
-                } else {
-                    maps.restore_default(port, custom, key);
-                }
-                self.held[i] = false;
-                self.learn = false
-            }
+        {
+            self.assign(None);
+            return;
         }
         if let Some(Action::Clip(id)) = action {
             let playing = self
                 .audition
                 .as_ref()
                 .is_some_and(|(n, e)| *n == id && e.pad == i && e.playing);
-            if play(ui, rect(w - 214., 0., 40.), playing, s) {
+            if play(ui, rect(w - 157., 0., 32.), playing, s) {
                 self.audition(id);
             }
-        }
-        if button(
-            ui,
-            rect(w - 160., 0., 160.),
-            t("Assignment", "Назначение"),
-            false,
-            s,
-        )
-        .clicked()
-        {
-            self.edit(i)
+            if tool(
+                ui,
+                rect(w - 116., 0., 32.),
+                Tool::Loop,
+                t("Loop", "Цикл"),
+                self.pads[i].repeat,
+                s,
+            ) {
+                self.pads[i].repeat ^= true;
+            }
+            if tool(
+                ui,
+                rect(w - 74., 0., 32.),
+                Tool::Cut,
+                t("Trim or append", "Обрезать или склеить"),
+                false,
+                s,
+            ) {
+                self.open_editor(id);
+                return;
+            }
         }
         let graph = Rect::from_min_max(r.min + vec2(0., 52. * s), r.max - vec2(0., 85. * s));
         match action {
             Some(Action::Clip(id)) => {
                 if let Some(sample) = self.samples.get(&id) {
-                    if button(
-                        ui,
-                        rect(w - 288., r.height() / s - 76., 164.),
-                        t("Edit audio", "Редактор"),
-                        false,
-                        s,
-                    )
-                    .clicked()
-                    {
-                        self.open_editor(id);
-                        return;
-                    }
                     let seek = ui
                         .interact(graph, ui.id().with(("preview-wave", id)), Sense::click())
                         .on_hover_cursor(CursorIcon::PointingHand);
@@ -881,18 +914,7 @@ impl Board {
                         pal.muted,
                     );
                 }
-                if button(
-                    ui,
-                    rect(w - 114., r.height() / s - 76., 114.),
-                    t("Loop", "Цикл"),
-                    self.pads[i].repeat,
-                    s,
-                )
-                .clicked()
-                {
-                    self.pads[i].repeat ^= true;
-                }
-                let step = (r.width() - 124. * s) / 3.;
+                let step = (r.width() + 16. * s) / 3.;
                 for (j, title) in [t("Clip", "Клип"), t("Monitor", "Наушники"), "FaderQ Mic"]
                     .iter()
                     .enumerate()
@@ -1012,7 +1034,26 @@ impl Board {
 pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
     let pal = theme::palette(ui.ctx());
     let r = ui.available_rect_before_wrap();
-    let connected = app.soundpad_keys();
+    let mut connected = app.soundpad_keys();
+    if let Source::Device(Some(live)) = &app.source {
+        let custom = live
+            .feedback
+            .as_ref()
+            .is_some_and(crate::zoom::Feedback::custom);
+        for (i, keys) in connected.iter_mut().enumerate() {
+            let slot = app.session.soundpad.page() * SLOTS + i;
+            if let Some(key) = app
+                .session
+                .prefs
+                .bindings
+                .pads
+                .slot_button(&live.name, custom, slot)
+                && !keys.contains(&key)
+            {
+                keys.push(key);
+            }
+        }
+    }
     let board = &mut app.session.soundpad;
     if board.editor.is_some() {
         board.editor_ui(ui, r, s);
@@ -1061,9 +1102,9 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
             c.display_label()
         })
     };
-    let width = (header.width() - 536. * s).clamp(140. * s, 305. * s);
+    let width = (header.width() - 430. * s).clamp(140. * s, 305. * s);
     let menu = Rect::from_center_size(
-        header.right_center() - vec2(156. * s + width / 2., 0.),
+        header.right_center() - vec2(50. * s + width / 2., 0.),
         vec2(width, 32. * s),
     );
     label(
@@ -1084,22 +1125,27 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
                 ui.selectable_value(pref, ch.key.clone(), ch.display_label());
             }
         });
-    if button(
+    if tool(
         ui,
         Rect::from_center_size(
-            header.right_center() - vec2(70. * s, 0.),
-            vec2(140., 32.) * s,
+            header.right_center() - vec2(17. * s, 0.),
+            Vec2::splat(34. * s),
         ),
+        Tool::Library,
         t("Library", "Библиотека"),
         board.chooser,
         s,
-    )
-    .clicked()
-        && board.confirm.is_none()
+    ) && board.confirm.is_none()
         && !board.busy
     {
-        board.edit(board.selected);
-        board.effects = false
+        if board.chooser {
+            board.stop_preview();
+            board.chooser = false;
+        } else {
+            board.edit(board.selected);
+            board.effects = false;
+            board.category = 0;
+        }
     }
     if ui.input(|v| v.key_pressed(Key::Escape)) && !board.busy {
         if board.confirm.is_some() {
@@ -1116,13 +1162,14 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         pos2(header.left() + 335. * s, header.center().y),
         vec2(34., 34.) * s,
     );
-    let response = button(ui, stop, "", false, s).on_hover_text(t("Stop all", "Остановить всё"));
-    ui.painter().rect_filled(
-        Rect::from_center_size(stop.center(), Vec2::splat(11. * s)),
-        2.,
-        theme::palette(ui.ctx()).fg,
-    );
-    if response.clicked() {
+    if tool(
+        ui,
+        stop,
+        Tool::Stop,
+        t("Stop all", "Остановить всё"),
+        false,
+        s,
+    ) {
         board.stop_all();
     }
     board.grid(ui, grid, s, &connected);
@@ -1138,17 +1185,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
     if board.chooser {
         board.chooser(ui, lower, s)
     } else {
-        let controller = match &app.source {
-            Source::Device(Some(live)) => Some((
-                live.name.as_str(),
-                live.feedback
-                    .as_ref()
-                    .is_some_and(crate::zoom::Feedback::custom),
-                &mut app.session.prefs.bindings,
-            )),
-            _ => None,
-        };
-        board.detail(ui, lower, s, controller)
+        board.detail(ui, lower, s)
     }
 }
 
@@ -1164,7 +1201,7 @@ impl Board {
         let esc = ui.input(|v| v.key_pressed(Key::Escape));
         label(
             ui.painter(),
-            rect(0., 0., 200.),
+            rect(0., 0., 180.),
             t("Trim audio", "Обрезка"),
             21. * s,
             pal.fg,
@@ -1187,37 +1224,46 @@ impl Board {
                 18. * s,
                 pal.fg,
             );
-            if button(
+            if tool(
                 ui,
-                rect(0., 120., 185.),
-                t("Keep editing", "Продолжить"),
+                rect(0., 118., 34.),
+                Tool::Back,
+                t("Keep editing", "Продолжить редактирование"),
                 false,
                 s,
-            )
-            .clicked()
-                || esc
+            ) || esc
             {
                 ed.discard = false
             }
-            if button(
+            if tool(
                 ui,
-                rect(195., 120., 180.),
-                t("Discard", "Сбросить"),
+                rect(48., 118., 34.),
+                Tool::Remove,
+                t("Discard changes", "Отменить правки"),
                 true,
                 s,
-            )
-            .clicked()
-            {
+            ) {
                 self.editor = None;
             }
             return;
         }
         if ed.join {
-            ui.put(
-                rect(208., 0., w - 380.),
-                TextEdit::singleline(&mut ed.query).hint_text(t("Search sounds", "Поиск звуков")),
+            crate::panel::search_field(
+                ui,
+                rect(190., 0., (w - 264.).min(380.)),
+                ui.id().with("join-search"),
+                &mut ed.query,
+                t("Search sounds", "Поиск звуков"),
+                s,
             );
-            if button(ui, rect(w - 155., 0., 155.), t("Back", "Назад"), false, s).clicked() || esc
+            if tool(
+                ui,
+                rect(w - 34., 0., 34.),
+                Tool::Back,
+                t("Back", "Назад"),
+                false,
+                s,
+            ) || esc
             {
                 ed.join = false;
             }
@@ -1256,33 +1302,30 @@ impl Board {
                             vec2(ui.available_width(), 42. * s),
                             Sense::hover(),
                         );
-                        let end = line.right();
+                        let hit = ui
+                            .interact(line, ui.id().with(("join", c.id)), Sense::click())
+                            .on_hover_cursor(CursorIcon::PointingHand);
+                        if hit.hovered() {
+                            ui.painter().rect_filled(line, 5. * s, pal.hover);
+                        }
                         label(
                             ui.painter(),
-                            Rect::from_min_max(line.min, line.max - vec2(290. * s, 0.)),
-                            &c.name,
-                            16. * s,
+                            Rect::from_min_max(
+                                line.min + vec2(8. * s, 0.),
+                                line.max - vec2(134. * s, 0.),
+                            ),
+                            c.title(),
+                            15. * s,
                             pal.fg,
                         );
                         ui.painter().text(
-                            line.right_center() - vec2(166. * s, 0.),
+                            line.right_center() - vec2(10. * s, 0.),
                             Align2::RIGHT_CENTER,
                             format!("{:.3} s", c.seconds),
                             FontId::monospace(13. * s),
                             pal.muted,
                         );
-                        if button(
-                            ui,
-                            Rect::from_min_size(
-                                pos2(end - 148. * s, line.top() + 5. * s),
-                                vec2(140., 32.) * s,
-                            ),
-                            t("Append", "Добавить"),
-                            false,
-                            s,
-                        )
-                        .clicked()
-                        {
+                        if hit.clicked() {
                             selected = Some(c.id)
                         }
                     }
@@ -1293,21 +1336,28 @@ impl Board {
             }
             return;
         }
-        ui.put(
-            rect(208., 0., w - 520.),
-            TextEdit::singleline(&mut ed.name)
-                .char_limit(90)
-                .font(FontId::proportional(16. * s)),
-        );
-        if button(
+        let name = rect(190., 1., (w - 324.).min(420.)).shrink2(vec2(0., 2. * s));
+        ui.painter().rect_filled(name, 5. * s, pal.surface);
+        let field = crate::panel::field(
             ui,
-            rect(w - 292., 0., 105.),
+            name,
+            ui.id().with("clip-name"),
+            TextEdit::singleline(&mut ed.name).char_limit(90),
+            t("Clip name", "Название клипа"),
+            s,
+        );
+        if field.has_focus() {
+            ui.painter()
+                .rect_stroke(name, 5. * s, Stroke::new(s, pal.accent), StrokeKind::Inside);
+        }
+        if tool(
+            ui,
+            rect(w - 34., 0., 34.),
+            Tool::Close,
             t("Cancel", "Отмена"),
             false,
             s,
-        )
-        .clicked()
-            || esc
+        ) || esc
         {
             ed.playing = false;
             if ed.changed() {
@@ -1317,15 +1367,14 @@ impl Board {
             }
             return;
         }
-        if button(
+        if tool(
             ui,
-            rect(w - 178., 0., 178.),
+            rect(w - 78., 0., 34.),
+            Tool::Save,
             t("Save copy", "Сохранить копию"),
             true,
             s,
-        )
-        .clicked()
-        {
+        ) {
             ed.playing = false;
             self.save_edit();
             return;
@@ -1401,32 +1450,21 @@ impl Board {
             pal.accent,
             pal.accent,
         );
-        let track = Rect::from_x_y_ranges(
-            bar.x_range(),
-            bar.center().y - 4. * s..=bar.center().y + 4. * s,
-        );
-        p.rect_filled(track, 3., pal.track);
-        p.rect_filled(
-            Rect::from_x_y_ranges(trim.x_range(), track.y_range()),
-            3.,
-            pal.accent,
-        );
+        let y = bar.center().y;
+        p.hline(bar.x_range(), y, Stroke::new(1.5 * s, pal.track));
+        p.hline(trim.x_range(), y, Stroke::new(1.6 * s, pal.accent));
         for (i, at) in [trim.left(), trim.right()].into_iter().enumerate() {
-            let c = pos2(at, bar.center().y);
-            p.vline(at, area.y_range(), Stroke::new(1_f32, pal.accent));
-            p.rect_filled(
-                Rect::from_center_size(c, vec2(12., 30.) * s),
-                3.,
-                if ed.drag == Some(i == 0) {
-                    pal.fg
-                } else {
-                    pal.accent
-                },
-            );
-            p.vline(
-                at,
-                c.y - 7. * s..=c.y + 7. * s,
-                Stroke::new(1.3 * s, pal.bg),
+            let c = pos2(at, y);
+            let held = ed.drag == Some(i == 0);
+            let ink = if held { pal.fg } else { pal.accent };
+            p.vline(at, area.y_range(), Stroke::new(1_f32, ink));
+            let handle = Rect::from_center_size(c, vec2(7., 19.) * s);
+            p.rect_filled(handle, 2. * s, pal.bg);
+            p.rect_stroke(
+                handle,
+                2. * s,
+                Stroke::new(1.4 * s, ink),
+                StrokeKind::Inside,
             );
         }
         p.vline(x(ed.cursor), area.y_range(), Stroke::new(1_f32, pal.fg));
@@ -1463,26 +1501,25 @@ impl Board {
             pal.fg,
         );
         if ed.changed()
-            && button(
+            && tool(
                 ui,
-                rect(w - 302., h - 60., 137.),
-                t("Reset", "Сбросить"),
+                rect(w - 88., h - 60., 34.),
+                Tool::Reset,
+                t("Reset trim", "Сбросить обрезку"),
                 false,
                 s,
             )
-            .clicked()
         {
             ed.reset()
         }
-        if button(
+        if tool(
             ui,
-            rect(w - 155., h - 60., 155.),
-            t("+ Append", "+ Склеить"),
+            rect(w - 44., h - 60., 34.),
+            Tool::Join,
+            t("Append audio", "Склеить аудио"),
             false,
             s,
-        )
-        .clicked()
-        {
+        ) {
             ed.playing = false;
             ed.join = true;
         }

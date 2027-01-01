@@ -463,9 +463,16 @@ fn editor(ui: &mut Ui, r: Rect, eq: &mut Eq, s: f32, fine: bool) {
     let reset = Rect::from_center_size(r.right_center() - vec2(106. * s, 0.), vec2(104., 32.) * s);
     let menu = Rect::from_center_size(r.right_center() - vec2(229. * s, 0.), vec2(124., 32.) * s);
     let bound = eq.fader(i);
+    let position = eq.strip_index(i) + 1;
     let caption = |slot: Option<usize>| {
         slot.map_or_else(
-            || tr("Unassigned", "Не назначен").to_owned(),
+            || {
+                if bound.is_none() {
+                    format!("{} · {}", tr("Auto", "Авто"), position)
+                } else {
+                    tr("Auto", "Авто").to_owned()
+                }
+            },
             |f| format!("{} {}", tr("Fader", "Фейдер"), f + 1),
         )
     };
@@ -694,11 +701,20 @@ fn thumb_position(ctx: &Context, id: Id, target: f32, direct: bool) -> f32 {
 pub fn bank(ui: &mut Ui, r: Rect, app: &mut App, s: f32) {
     let pal = crate::theme::palette(ui.ctx());
     let mic = app.mode == Mode::Mic;
+    let bank_width = app.bank_width();
     let eq = if mic { &mut app.mic } else { &mut app.eq };
     let count = eq.settings.bands.len();
     let id = ui.id().with(("eq-bank", mic, count));
     let order = eq.strip_order();
     let selected = order.iter().position(|v| *v == Some(eq.selected));
+    let first = eq.page.min(eq.last_page(bank_width)) * bank_width;
+    eq.scroll.follow_bank(
+        ui.ctx(),
+        ui.id().with(("eq-bank-scroll", mic)),
+        first,
+        order.len(),
+        selected,
+    );
     let layout = eq.scroll.layout(
         ui,
         ui.id().with(("eq-scroll", mic)),
@@ -709,7 +725,7 @@ pub fn bank(ui: &mut Ui, r: Rect, app: &mut App, s: f32) {
     );
     let width = layout.width;
     let s = s.min(width / 112.).min(r.height() / 155.);
-    layout.outline(ui, app, eq::FADER_SLOTS, s);
+    layout.outline(ui, app, first, s);
     let r = r.shrink2(vec2(0., 11. * s));
     let eq = if mic { &mut app.mic } else { &mut app.eq };
     let direct = ui.input(|v| v.pointer.primary_down());
@@ -750,7 +766,7 @@ pub fn bank(ui: &mut Ui, r: Rect, app: &mut App, s: f32) {
         let hardware = if master {
             app.profile.extra.master
         } else {
-            eq.fader(i)
+            slot.checked_sub(first).filter(|&k| k < bank_width)
         };
         let band = eq.settings.bands.get(i).copied();
         let c = if master {

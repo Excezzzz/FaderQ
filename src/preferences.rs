@@ -91,49 +91,15 @@ fn choice(ui: &mut Ui, s: f32, title: &str, labels: [&str; 2], value: &mut bool)
     let pal = theme::palette(ui.ctx());
     let r = row(ui, 36., s);
     caption(ui, r.left_center(), title, 14. * s, pal.fg);
-    let start = r.right_center() - vec2(222. * s, 0.);
-    let at = |i: f32| start + vec2((56. + 110. * i) * s, 0.);
-    let id = ui.id().with(title);
-    let t = theme::motion(ui.ctx(), id.with("position"), *value, 0.15);
-    let p = ui.painter();
-    p.rect_filled(
-        Rect::from_center_size(at(0.5), vec2(222., 30.) * s),
-        6. * s,
-        pal.surface,
-    );
-    p.rect_filled(
-        Rect::from_center_size(at(t), vec2(108., 26.) * s),
-        5. * s,
-        theme::blend(pal.surface, pal.fg, 0.095),
-    );
-    for (i, name) in labels.into_iter().enumerate() {
-        let c = at(i as f32);
-        let hit = ui
-            .interact(
-                Rect::from_center_size(c, vec2(110., 36.) * s),
-                id.with(i),
-                Sense::click(),
-            )
-            .on_hover_cursor(CursorIcon::PointingHand);
-        if hit.clicked() {
-            *value = i == 1;
-        }
-        let active = *value == (i == 1);
-        hit.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, active, name));
-        p.text(
-            c,
-            Align2::CENTER_CENTER,
-            name,
-            FontId::proportional(14. * s),
-            if active {
-                pal.accent
-            } else if hit.hovered() {
-                pal.fg
-            } else {
-                pal.muted
-            },
-        );
-    }
+    let rail = Rect::from_center_size(r.right_center() - vec2(111. * s, 0.), vec2(222., 29.) * s);
+    *value = theme::segments(
+        ui,
+        rail,
+        ui.id().with(title),
+        &labels,
+        usize::from(*value),
+        s,
+    ) == 1;
 }
 fn motion_speed(ui: &mut Ui, s: f32, speed: &mut u16) {
     let pal = theme::palette(ui.ctx());

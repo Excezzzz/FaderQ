@@ -1,5 +1,13 @@
 use super::{App, Page};
-use crate::{audio::Snapshot, controller::media_key, i18n::t, session::Preferences, tray::Tray};
+use crate::{
+    audio::Snapshot,
+    controller::media_key,
+    i18n::t,
+    icons::{self, Icon},
+    session::Preferences,
+    theme,
+    tray::Tray,
+};
 use eframe::egui::*;
 use std::collections::BTreeMap;
 use windows::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_SHIFT};
@@ -384,24 +392,106 @@ impl Keyboard {
         };
     }
 
-    pub(super) fn ui(&mut self, ui: &mut Ui, prefs: &mut Preferences, tray: &Tray) {
-        ui.label(t(
-            "Global shortcuts also work in the system tray. Pan requires stereo.",
-            "Горячие клавиши работают и в трее. Панорама доступна для стерео.",
-        ));
-        ui.add_space(6.);
-        ui.horizontal(|ui| {
-            ui.add(
-                TextEdit::singleline(&mut self.search)
-                    .hint_text(t("Search actions", "Поиск действий"))
-                    .desired_width(200.),
+    fn toolbar(&mut self, ui: &mut Ui) {
+        let pal = theme::palette(ui.ctx());
+        let width = ui.available_width().min(514.);
+        let (bar, _) = ui.allocate_exact_size(vec2(width, 32.), Sense::hover());
+        let search = bar.with_max_x(bar.right() - 214.);
+        ui.painter().rect_filled(search, 6., pal.surface);
+        let c = search.left_center() + vec2(17., -1.);
+        let pen = Stroke::new(1.6_f32, pal.muted);
+        ui.painter().circle_stroke(c, 5.5, pen);
+        ui.painter()
+            .line_segment([c + Vec2::splat(4.), c + Vec2::splat(9.)], pen);
+        let edit = ui.place(
+            search.shrink2(vec2(32., 0.)),
+            TextEdit::singleline(&mut self.search)
+                .frame(false)
+                .margin(0)
+                .vertical_align(Align::Center)
+                .desired_width(f32::INFINITY)
+                .font(FontId::proportional(15.))
+                .hint_text(t("Search actions", "Поиск действий")),
+        );
+        if ui
+            .interact(
+                search.with_max_x(search.left() + 32.),
+                ui.id().with("lens"),
+                Sense::click(),
+            )
+            .on_hover_cursor(CursorIcon::Text)
+            .clicked()
+        {
+            edit.request_focus();
+        }
+        if !self.search.is_empty()
+            && icons::icon_button(
+                ui,
+                search.with_min_x(search.right() - 32.),
+                ui.id().with("clear"),
+                Icon::Close,
+                t("Clear search", "Очистить поиск"),
+                1.,
+            )
+            .clicked()
+        {
+            self.search.clear();
+            edit.request_focus();
+        }
+        ui.painter().rect_stroke(
+            search,
+            6.,
+            Stroke::new(
+                1_f32,
+                if edit.has_focus() {
+                    pal.accent
+                } else {
+                    pal.line
+                },
+            ),
+            StrokeKind::Inside,
+        );
+        for (i, label) in [t("All", "Все"), t("Assigned", "Назначено")]
+            .iter()
+            .enumerate()
+        {
+            let rect = Rect::from_min_size(
+                bar.min + vec2(width - 204. + i as f32 * 102., 0.),
+                vec2(100., 32.),
             );
-            ui.checkbox(&mut self.assigned, t("Assigned only", "Только назначенные"));
-        });
+            let selected = self.assigned == (i == 1);
+            let ink = if selected { pal.accent } else { pal.muted };
+            if ui
+                .place(
+                    rect,
+                    Button::new(RichText::new(*label).size(14.).color(ink)).frame(false),
+                )
+                .clicked()
+            {
+                self.assigned = i == 1;
+            }
+            if selected {
+                ui.painter().rect_stroke(
+                    rect,
+                    6.,
+                    Stroke::new(1_f32, pal.accent),
+                    StrokeKind::Inside,
+                );
+            }
+        }
+    }
+
+    pub(super) fn ui(&mut self, ui: &mut Ui, prefs: &mut Preferences, tray: &Tray) {
+        let pal = theme::palette(ui.ctx());
+        let help = t(
+            "Press Ctrl or Alt with a key. Esc cancels. Shortcuts work in the tray. Pan requires stereo.",
+            "Нажмите Ctrl или Alt с клавишей. Esc отменяет назначение. Сочетания работают и в трее. Панорама доступна для стерео.",
+        );
+        self.toolbar(ui);
         if !self.message.is_empty() {
             ui.colored_label(ui.visuals().warn_fg_color, &self.message);
         }
-        ui.separator();
+        ui.add_space(4.);
         let query = self.search.trim().to_lowercase();
         let mut remove = None;
         ScrollArea::vertical().id_salt("shortcuts").show(ui, |ui| {
@@ -412,40 +502,51 @@ impl Keyboard {
                 {
                     continue;
                 }
-                ui.push_id(&entry.id, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(&entry.label);
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui
-                                .add_enabled(current.is_some(), Button::new(t("Clear", "Снять")))
-                                .clicked()
-                            {
-                                remove = Some(index);
-                            }
-                            let mut label = current
-                                .and_then(chord_name)
-                                .unwrap_or_else(|| t("Assign", "Назначить").into());
-                            let inactive =
-                                current.is_some_and(|c| self.active.get(&c) != Some(&index));
-                            if inactive {
-                                label.insert_str(0, "! ");
-                            }
-                            let mut button = ui.add_sized([145., 26.], Button::new(label));
-                            if inactive {
-                                button = button.on_hover_text(t(
-                                    "Unavailable. Click to retry or reassign.",
-                                    "Недоступно. Нажмите, чтобы повторить или заменить.",
-                                ));
-                            }
-                            if button.clicked() {
-                                self.message.clear();
-                                self.capture = Some(index);
-                                self.manual_mods = Modifiers::CTRL | Modifiers::ALT;
-                                self.manual_key = None;
-                            }
-                        });
-                    })
-                });
+                let (row, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 40.), Sense::hover());
+                let id = ui.id().with(&entry.id);
+                ui.painter()
+                    .hline(row.x_range(), row.bottom(), Stroke::new(0.6_f32, pal.line));
+                let inactive = current.is_some_and(|c| self.active.get(&c) != Some(&index));
+                let mut keys = current.and_then(chord_name);
+                let tip = if inactive {
+                    keys.get_or_insert_with(|| t("Assign", "Назначить").into())
+                        .insert_str(0, "! ");
+                    t(
+                        "Unavailable. Click to retry or reassign.",
+                        "Недоступно. Нажмите, чтобы повторить или заменить.",
+                    )
+                } else {
+                    help
+                };
+                let (shortcut, name) = icons::shortcut(ui, row, id, keys.as_deref(), tip, 1.);
+                ui.place(
+                    name,
+                    Label::new(RichText::new(&entry.label).size(15.))
+                        .truncate()
+                        .halign(Align::Min),
+                );
+                if shortcut.clicked() {
+                    self.message.clear();
+                    self.capture = Some(index);
+                    self.manual_mods = Modifiers::CTRL | Modifiers::ALT;
+                    self.manual_key = None;
+                }
+                let action =
+                    Rect::from_center_size(row.right_center() - vec2(15., 0.), Vec2::splat(30.));
+                if current.is_some()
+                    && icons::icon_button(
+                        ui,
+                        action,
+                        id.with("remove"),
+                        Icon::Remove,
+                        t("Remove shortcut", "Снять сочетание"),
+                        1.,
+                    )
+                    .clicked()
+                {
+                    remove = Some(index);
+                }
             }
         });
         if let Some(index) = remove {
@@ -495,7 +596,17 @@ impl Keyboard {
                     {
                         self.bind(index, chord(key, self.manual_mods), prefs, tray);
                     }
-                    if ui.button(t("Cancel (Esc)", "Отмена (Esc)")).clicked() {
+                    let (cancel, _) = ui.allocate_exact_size(Vec2::splat(30.), Sense::hover());
+                    if icons::icon_button(
+                        ui,
+                        cancel,
+                        ui.id().with("cancel"),
+                        Icon::Close,
+                        t("Cancel (Esc)", "Отмена (Esc)"),
+                        1.,
+                    )
+                    .clicked()
+                    {
                         self.cancel();
                     }
                 });

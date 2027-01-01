@@ -267,6 +267,7 @@ impl App {
     }
     fn learned(&mut self, action: learn::Action) {
         use learn::Action::*;
+        let width = self.bank_width();
         let master = self.mix.strips.len() - 1;
         let slot = |i: Option<usize>| match i {
             Some(i) if i >= master => None,
@@ -290,7 +291,7 @@ impl App {
                 } else {
                     &mut self.eq
                 };
-                if let Some(i) = eq.slot(k)
+                if let Some(i) = eq.physical_slot(k, width)
                     && live.aux.caught(
                         1000 + i,
                         if self.mode == Mode::Mic { "mic" } else { "eq" },
@@ -844,6 +845,7 @@ impl App {
         if matches!(self.source, Source::Device(_)) {
             self.mix.tick(inputs);
             let offset = self.fader_page() * self.bank_width();
+            let controller_page = self.current_bank();
             let sound_keys = if self.soundpad_active() {
                 self.soundpad_keys().map(|keys| !keys.is_empty())
             } else {
@@ -857,7 +859,7 @@ impl App {
                     &self.mix,
                     &self.session.soundpad,
                     &self.session.prefs.bindings,
-                    offset,
+                    (offset, controller_page),
                     sound_keys,
                 );
             }

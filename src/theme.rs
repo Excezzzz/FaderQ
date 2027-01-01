@@ -223,18 +223,21 @@ pub fn button(ui: &mut Ui, r: Rect, title: &str, active: bool, s: f32) -> Respon
         resp.is_pointer_button_down_on(),
         0.075,
     );
-    let fill = crate::theme::blend(
-        crate::theme::blend(pal.surface, pal.line, hover),
-        crate::theme::blend(pal.bg, pal.accent, 0.15),
-        lit,
-    );
+    let fill = crate::theme::blend(pal.bg, pal.hover, hover);
     let r = r.shrink2(r.size() * (0.02 * press));
     ui.painter().rect_filled(r, 4. * s, fill);
-    if resp.has_focus() {
+    if resp.has_focus() || lit > 0. {
         ui.painter().rect_stroke(
             r,
-            4. * s,
-            Stroke::new(1_f32, pal.accent),
+            5. * s,
+            Stroke::new(
+                1_f32,
+                if resp.has_focus() {
+                    pal.accent
+                } else {
+                    pal.accent.gamma_multiply(lit)
+                },
+            ),
             StrokeKind::Inside,
         );
     }
@@ -461,6 +464,14 @@ pub fn segments(ui: &mut Ui, r: Rect, id: Id, labels: &[&str], selected: usize, 
         let hit = ui
             .interact(rect, id.with(i), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
+        hit.widget_info(|| {
+            WidgetInfo::selected(
+                WidgetType::RadioButton,
+                ui.is_enabled(),
+                i == selected,
+                *title,
+            )
+        });
         if hit.clicked() {
             next = i;
         }

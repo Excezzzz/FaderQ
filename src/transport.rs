@@ -718,7 +718,7 @@ impl Controller {
         true
     }
 
-    fn player_picker(&mut self, ui: &mut Ui, saved: &mut String, s: f32) {
+    fn player_picker(&mut self, ui: &mut Ui, saved: &mut String, s: f32) -> egui::Response {
         ui.label(t("Media player", "Плеер"));
         let players = self
             .players
@@ -766,14 +766,16 @@ impl Controller {
         } else {
             t("Refresh", "Обновить")
         };
-        if ui
-            .add_enabled(!self.refreshing, theme::action(title, s))
-            .clicked()
-        {
+        let refresh = ui.add_enabled(
+            !self.refreshing,
+            crate::icons::action(crate::icons::Icon::Reset, title, s),
+        );
+        if refresh.clicked() {
             self.error = None;
             self.refreshing = self.enqueue(Job::Refresh);
             ui.ctx().request_repaint();
         }
+        refresh
     }
 
     pub fn ui(
@@ -875,8 +877,8 @@ impl Inspector<'_> {
         ui.weak(t("Only save commands you trust. Each press runs the command as your user.","Сохраняйте только проверенные команды. Каждое нажатие запускает команду от вашего имени."));
         let mut save = false;
         let mut cancel = false;
-        ui.vertical(|ui| {
-            let width = ui.available_width();
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - 90. * s).max(64. * s);
             crate::panel::text_field(
                 ui,
                 width,
@@ -888,10 +890,16 @@ impl Inspector<'_> {
             save = ui
                 .add_enabled(
                     !text.trim().is_empty(),
-                    theme::action(t("Save", "Сохранить"), s),
+                    crate::icons::action(crate::icons::Icon::Apply, t("Save", "Сохранить"), s),
                 )
                 .clicked();
-            cancel = ui.add(theme::action(t("Cancel", "Отмена"), s)).clicked();
+            cancel = ui
+                .add(crate::icons::action(
+                    crate::icons::Icon::Close,
+                    t("Cancel", "Отмена"),
+                    s,
+                ))
+                .clicked();
         });
         if cancel {
             *self.draft = None;

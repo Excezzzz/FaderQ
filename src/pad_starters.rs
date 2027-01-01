@@ -40,6 +40,22 @@ pub fn memes() -> impl Iterator<Item = (&'static str, Vec<f32>)> {
     effects.into_iter().map(render)
 }
 
+/// One page of original streamer reactions, rendered on demand.
+pub fn reactions() -> impl Iterator<Item = (&'static str, Vec<f32>)> {
+    let effects: [Sound; 9] = [
+        ("Bass Double Take", 1480, 0.78, 0.22, double_take),
+        ("Censor Beep", 620, 0.29, 0.48, censor),
+        ("Awkward Silence", 1590, 0.26, 0.82, lone_cricket),
+        ("Hype Airhorn", 1140, 0.51, 0.52, airhorn),
+        ("Crowd Gasp", 850, 0.64, 0.29, gasp),
+        ("Rewind Freeze", 780, 0.46, 0.67, rewind),
+        ("Awkward Cough", 920, 0.62, 0.34, cough),
+        ("Alert Siren", 1120, 0.35, 0.38, siren),
+        ("Cartoon Fall", 1320, 0.71, 0.35, cartoon_fall),
+    ];
+    effects.into_iter().map(render)
+}
+
 // A difference of low-pass filters gives the noise a soft, airy band.
 struct Noise {
     seed: u32,
@@ -227,4 +243,102 @@ fn buzzer(t: f32, noise: f32) -> f32 {
 fn bubble(t: f32, noise: f32) -> f32 {
     let p = drop_phase(t, 1460.0, -1280.0, 0.029);
     hit(t, 0.024) * wave(p) + hit(t, 0.005) * noise
+}
+
+fn envelope(t: f32, attack: f32, duration: f32, release: f32) -> f32 {
+    rise(t / attack) * rise((duration - t) / release)
+}
+
+fn double_take(t: f32, noise: f32) -> f32 {
+    let first = drop_phase(t, 84.0, 245.0, 0.013);
+    let u = (t - 0.315).max(0.0);
+    let p = drop_phase(u, 39.0, 110.0, 0.104);
+    let bass = wave(p) + 0.5 * wave(2.0 * p) + 0.27 * wave(3.0 * p);
+    envelope(t, 0.002, 0.129, 0.032) * (0.63 * wave(first) + 0.25 * noise)
+        + hit(u, 0.29) * (1.7 * bass).tanh()
+        + 2.4 * hit(u, 0.016) * noise
+}
+
+fn censor(t: f32, noise: f32) -> f32 {
+    // The operator lets go a syllable too early.
+    let gate = envelope(t, 0.003, 0.391, 0.005) + envelope(t - 0.483, 0.002, 0.118, 0.006);
+    gate * (wave(1000.0 * t) + 0.045 * wave(3000.0 * t) + 0.021 * noise)
+}
+
+fn lone_cricket(t: f32, noise: f32) -> f32 {
+    let chirp = |u: f32, hz: f32| {
+        let pulse = u.max(0.0) % 0.036;
+        envelope(pulse, 0.005, 0.029, 0.017) * wave(hz * pulse + 3400.0 * pulse * pulse)
+    };
+    envelope(t, 0.006, 0.18, 0.031) * chirp(t, 3480.0)
+        + 0.55 * envelope(t - 1.214, 0.004, 0.108, 0.023) * chirp(t - 1.214, 3730.0)
+        + 0.009 * noise
+}
+
+fn airhorn(t: f32, noise: f32) -> f32 {
+    let blast = |u: f32, duration: f32| {
+        let u = u.max(0.0);
+        let p = drop_phase(u, 382.0, -68.0, 0.018) - 16.0 * u * u;
+        let brass = wave(p) + 0.74 * wave(1.256 * p) + 0.46 * wave(2.01 * p);
+        envelope(u, 0.012, duration, duration * 0.29)
+            * ((2.1 * brass).tanh() + 0.23 * wave(3.0 * p) + 0.14 * noise)
+    };
+    blast(t, 0.126)
+        + blast(t - 0.179, 0.113)
+        + blast(t - 0.358, 0.647)
+        + 0.18 * blast(t - 0.508, 0.63)
+}
+
+fn gasp(t: f32, noise: f32) -> f32 {
+    let mut crowd = 0.0;
+    for (delay, hz) in [(0.0, 186.0), (0.029, 289.0), (0.053, 224.0), (0.094, 335.0)] {
+        let u = (t - delay).max(0.0);
+        let p = drop_phase(u, hz * 1.55, -0.55 * hz, 0.089) + 0.04 * wave(14.0 * u);
+        let voice = wave(p) + 0.66 * wave(2.0 * p) + 0.42 * wave(3.0 * p);
+        crowd += envelope(u, 0.116, 0.46 + delay, 0.29) * voice;
+    }
+    0.19 * crowd + envelope(t, 0.075, 0.84, 0.61) * (2.3 + 0.25 * crowd) * noise
+}
+
+fn rewind(t: f32, noise: f32) -> f32 {
+    // Accelerate the reel, repeat a tiny frozen fragment, then latch shut.
+    let reel = 9.0 * t + 21.0 * t * t;
+    let tape = wave(44.0 * reel + 1.7 * wave(reel)) + 0.43 * wave(71.0 * reel);
+    let loop_time = (t - 0.47).max(0.0) % 0.036;
+    let fragment = envelope(loop_time, 0.002, 0.034, 0.007)
+        * wave(1560.0 * loop_time - 12500.0 * loop_time * loop_time);
+    envelope(t, 0.025, 0.47, 0.009) * (tape + 0.53 * noise)
+        + 0.82 * envelope(t - 0.47, 0.003, 0.18, 0.031) * fragment
+        + hit((t - 0.666).max(0.0), 0.014) * (wave(217.0 * t) + 1.4 * noise)
+}
+
+fn cough(t: f32, noise: f32) -> f32 {
+    let hack = |u: f32, hz: f32| {
+        let u = u.max(0.0);
+        let p = drop_phase(u, hz, 97.0, 0.043) + 0.07 * wave(31.0 * u);
+        let throat = wave(p) + 0.8 * wave(4.0 * p) + 0.41 * wave(7.0 * p);
+        let rasp = noise * (1.6 + 0.84 * wave(p) + 0.5 * wave(39.0 * u));
+        envelope(u, 0.012, 0.284, 0.201) * (rasp + 0.26 * throat) + 2.2 * hit(u, 0.018) * noise
+    };
+    hack(t, 147.0)
+        + 0.68 * hack(t - 0.427, 119.0)
+        + 0.25 * envelope(t - 0.62, 0.075, 0.29, 0.21) * noise
+}
+
+fn siren(t: f32, noise: f32) -> f32 {
+    let p = 794.0 * t - 15.0 * wave(3.0 * t);
+    let yelp = wave(p) + 0.28 * wave(2.0 * p) + 0.043 * noise;
+    envelope(t, 0.014, 0.968, 0.055) * (0.82 + 0.18 * wave(3.0 * t)) * yelp
+        + 0.32 * envelope(t - 0.968, 0.006, 0.15, 0.12) * yelp
+}
+
+fn cartoon_fall(t: f32, noise: f32) -> f32 {
+    let whistle = 1550.0 * t - 502.0 * t * t * t + 0.52 * wave(8.0 * t);
+    let u = (t - 0.984).max(0.0);
+    let splat =
+        hit(u, 0.069) * wave(drop_phase(u, 71.0, 247.0, 0.021)) + 2.8 * hit(u, 0.043) * noise;
+    let bounce = (u - 0.178).max(0.0);
+    0.49 * envelope(t, 0.031, 0.95, 0.061) * (wave(whistle) + 0.17 * noise)
+        + splat
+        + 0.46 * hit(bounce, 0.031) * wave(drop_phase(bounce, 468.0, -319.0, 0.016))
 }

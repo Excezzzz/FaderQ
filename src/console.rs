@@ -90,6 +90,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         Sense::hover(),
     );
     let mic = app.mode == crate::Mode::Mic;
+    let width = app.bank_width();
     let (eq, output, playback) = if mic {
         (&mut app.mic, &mut app.mic_output, app.output.as_ref())
     } else {
@@ -148,17 +149,18 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
                 eq.select_preset(presets, None);
             }
         });
-    let reset = Rect::from_min_size(menu.right_top() + vec2(9. * s, 0.), vec2(76., 33.) * s);
+    let reset = Rect::from_min_size(menu.right_top() + vec2(9. * s, 0.), vec2(33., 33.) * s);
     if reset_action(ui, reset, "Reset", tr("Reset", "Сброс"), s) {
         eq.select_preset(presets, Some(0));
     }
     let x = reset.right();
     if mic
-        && button(
+        && crate::icons::icon_button(
             ui,
-            Rect::from_min_size(r.right_top() - vec2(579. * s, 0.), vec2(92., 33.) * s),
-            tr("Voice FX", "Эффекты"),
-            false,
+            Rect::from_min_size(r.right_top() - vec2(532. * s, 0.), Vec2::splat(33. * s)),
+            ui.id().with("voice-fx"),
+            crate::icons::Icon::Effects,
+            tr("Voice FX", "Эффекты голоса"),
             s,
         )
         .clicked()
@@ -169,7 +171,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
     if mic {
         let mr = Rect::from_min_size(
             pos2(x + 10. * s, r.top()),
-            vec2((r.right() - x - 599. * s).min(320. * s), 33. * s),
+            vec2((r.right() - x - 552. * s).min(320. * s), 33. * s),
         );
         let mut input_ui = ui.new_child(UiBuilder::new().max_rect(mr));
         if let Err(e) = input_picker(
@@ -183,15 +185,13 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
             app.error = e;
         }
     }
-    if button(
+    if mute_control(
         ui,
-        Rect::from_min_size(r.right_top() - vec2(344. * s, 0.), vec2(86., 33.) * s),
-        tr("Mute", "Без звука"),
+        Rect::from_min_size(r.right_top() - vec2(299. * s, 0.), Vec2::splat(33. * s)),
+        ui.id().with("eq-mute"),
         eq.settings.muted,
         s,
-    )
-    .clicked()
-    {
+    ) {
         eq.settings.muted = !eq.settings.muted;
     }
     let bypass = &mut eq.settings.bypass;
@@ -212,7 +212,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         app.session.prefs.auto_eq
     };
     if mic && !matches!(app.source, Source::Offline) {
-        let trial = Rect::from_min_size(r.right_top() - vec2(478. * s, 0.), vec2(126., 33.) * s);
+        let trial = Rect::from_min_size(r.right_top() - vec2(454. * s, 0.), vec2(126., 33.) * s);
         if button(
             ui,
             trial,
@@ -317,8 +317,71 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
     }
     if mic {
         let row = Rect::from_min_size(r.min + vec2(0., 43.) * s, vec2(r.width(), 33. * s));
+        let row = if eq.last_page(width) > 0 {
+            row.with_max_x(row.right() - 224. * s)
+        } else {
+            row
+        };
         mic_controls(ui, row, s, &mut eq.settings.fx);
     }
+    let previous_page = eq.page;
+    let last = eq.last_page(width);
+    let mut page = eq.page.min(last);
+    if last > 0 {
+        let center = if mic {
+            r.right_top() + vec2(-110., 59.) * s
+        } else {
+            reset.right_center() + vec2(125., 0.) * s
+        };
+        for (dir, icon, hint) in [
+            (
+                -1.,
+                crate::icons::Icon::Previous,
+                tr("Previous MIDI bank", "Предыдущий банк MIDI"),
+            ),
+            (
+                1.,
+                crate::icons::Icon::Next,
+                tr("Next MIDI bank", "Следующий банк MIDI"),
+            ),
+        ] {
+            let rect =
+                Rect::from_center_size(center + vec2(dir * 91. * s, 0.), Vec2::splat(32. * s));
+            let enabled = if dir < 0. { page > 0 } else { page < last };
+            if ui
+                .add_enabled_ui(enabled, |ui| {
+                    crate::icons::icon_button(
+                        ui,
+                        rect,
+                        Id::new(("eq-page", mic, dir > 0.)),
+                        icon,
+                        hint,
+                        s,
+                    )
+                })
+                .inner
+                .clicked()
+            {
+                page = if dir < 0. { page - 1 } else { page + 1 };
+            }
+        }
+        let start = page * width + 1;
+        let end = eq.strip_count().min((page + 1) * width);
+        let range = if start == end {
+            start.to_string()
+        } else {
+            format!("{start}–{end}")
+        };
+        text(
+            ui.painter(),
+            center,
+            Align2::CENTER_CENTER,
+            format!("MIDI  {range}  ·  {}/{}", page + 1, last + 1),
+            14. * s,
+            pal.accent,
+        );
+    }
+    eq.set_page(page, width);
     let bank_height = (r.height() * 0.32).clamp(170. * s, 220. * s);
     let graph_r = Rect::from_min_max(
         pos2(r.left(), r.top() + if mic { 92. } else { 49. } * s),
@@ -331,6 +394,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         s,
     );
     let eq = if mic { &mut app.mic } else { &mut app.eq };
+    let before = (eq.settings.bands.len(), eq.selected);
     let mut graph_ui = ui.new_child(UiBuilder::new().id_salt(("graph", mic)).max_rect(graph_r));
     crate::curve::graph(
         &mut graph_ui,
@@ -340,6 +404,21 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         app.session.prefs.fine,
         app.session.analyzer.levels(),
     );
+    let next = if before != (eq.settings.bands.len(), eq.selected)
+        && eq.editor
+        && !eq.settings.bands.is_empty()
+    {
+        eq.strip_index(eq.selected) / width
+    } else {
+        eq.page
+    };
+    eq.set_page(next, width);
+    if previous_page != eq.page {
+        if let Source::Device(Some(l)) = &mut app.source {
+            l.aux.rearm();
+        }
+        ui.ctx().request_repaint();
+    }
 }
 
 fn choose(
@@ -443,8 +522,14 @@ impl StripScroll {
         self.reveal = Some(i);
     }
 
-    fn follow_bank(&mut self, ctx: &Context, first: usize, count: usize, selected: Option<usize>) {
-        let id = Id::new("mix-bank-scroll");
+    pub(crate) fn follow_bank(
+        &mut self,
+        ctx: &Context,
+        id: Id,
+        first: usize,
+        count: usize,
+        selected: Option<usize>,
+    ) {
         let previous = self.mixer_bank.replace(first);
         if previous != Some(first) {
             let limit = count.saturating_sub(crate::mixer::DEFAULT_CHANNELS);
@@ -643,7 +728,7 @@ impl StripLayout {
         hardware
     }
 
-    pub(crate) fn outline(&self, ui: &Ui, app: &App, count: usize, s: f32) {
+    pub(crate) fn outline(&self, ui: &Ui, app: &App, first: usize, s: f32) {
         let Source::Device(Some(live)) = &app.source else {
             return;
         };
@@ -653,7 +738,16 @@ impl StripLayout {
                 .fader_bound(&live.name, &app.profile, slot)
         };
         let pal = crate::theme::palette(ui.ctx());
-        let mut row = self.viewport.translate(vec2(-self.offset * self.width, 0.));
+        let shown = crate::theme::transition(
+            ui.ctx(),
+            ui.id().with(("eq-outline", app.mode == crate::Mode::Mic)),
+            first as f32,
+            0.26,
+        );
+        let count = app.bank_width().min(self.count.saturating_sub(first));
+        let mut row = self
+            .viewport
+            .translate(vec2((shown - self.offset) * self.width, 0.));
         if self.overflow() {
             row.max.y -= 14. * s;
         }
@@ -912,43 +1006,18 @@ fn level_label(level: f32) -> String {
     }
 }
 
+fn mute_control(ui: &mut Ui, area: Rect, id: Id, muted: bool, s: f32) -> bool {
+    use crate::icons::{Icon, icon_button};
+    let (icon, hint) = if muted {
+        (Icon::Muted, tr("Unmute", "Включить звук"))
+    } else {
+        (Icon::Speaker, tr("Mute", "Выключить звук"))
+    };
+    icon_button(ui, area, id, icon, hint, s).clicked()
+}
+
 fn mute_button(ui: &mut Ui, mute: Rect, i: usize, muted: bool, s: f32) -> bool {
-    let pal = crate::theme::palette(ui.ctx());
-    let p = ui.painter().clone();
-    let action = ui
-        .interact(mute, Id::new(("channel-mute", i)), Sense::click())
-        .on_hover_cursor(CursorIcon::PointingHand);
-    let red = C::from_rgb(235, 90, 75);
-    p.rect_filled(
-        mute,
-        4. * s,
-        if muted {
-            red
-        } else if action.hovered() {
-            pal.hover
-        } else {
-            pal.surface
-        },
-    );
-    p.rect_stroke(
-        mute,
-        4. * s,
-        Stroke::new(s, if muted { red } else { pal.line }),
-        StrokeKind::Inside,
-    );
-    text(
-        &p,
-        mute.center(),
-        Align2::CENTER_CENTER,
-        if muted {
-            tr("Muted", "Заглушён")
-        } else {
-            tr("Mute", "Без звука")
-        },
-        14. * s,
-        if muted { C::BLACK } else { pal.fg },
-    );
-    action.clicked()
+    mute_control(ui, mute, Id::new(("channel-mute", i)), muted, s)
 }
 
 pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
@@ -999,7 +1068,8 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
     r.min.y += 92. * s;
     let m = &mut app.mix;
     let selected = m.selected_pan();
-    m.scroll.follow_bank(ui.ctx(), first, n, selected);
+    m.scroll
+        .follow_bank(ui.ctx(), Id::new("mix-bank-scroll"), first, n, selected);
     let layout = m
         .scroll
         .layout(ui, Id::new("mix-scroll"), r, n, selected, s);
@@ -1539,25 +1609,16 @@ fn return_arrow(p: &Painter, center: Pos2, s: f32, color: C) {
     ));
 }
 pub(super) fn reset_action(ui: &mut Ui, r: Rect, id: &str, title: &str, s: f32) -> bool {
-    let pal = crate::theme::palette(ui.ctx());
-    let resp = ui
-        .interact(r, ui.id().with(("reset", id)), Sense::click())
-        .on_hover_cursor(CursorIcon::PointingHand);
-    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), title));
-    let hover = crate::theme::motion(ui.ctx(), resp.id, resp.hovered() || resp.has_focus(), 0.12);
-    let ink = crate::theme::blend(pal.muted, pal.fg, hover);
-    ui.painter()
-        .rect_filled(r, 5. * s, pal.hover.gamma_multiply(hover));
-    return_arrow(ui.painter(), r.left_center() + vec2(15. * s, 0.), s, ink);
-    text(
-        ui.painter(),
-        r.left_center() + vec2(29. * s, 0.),
-        Align2::LEFT_CENTER,
+    let area = Rect::from_center_size(r.center(), vec2(r.width().min(36. * s), r.height()));
+    crate::icons::icon_button(
+        ui,
+        area,
+        ui.id().with(("reset", id)),
+        crate::icons::Icon::Reset,
         title,
-        14. * s,
-        ink,
-    );
-    resp.clicked()
+        s,
+    )
+    .clicked()
 }
 
 pub(super) fn reset_button(

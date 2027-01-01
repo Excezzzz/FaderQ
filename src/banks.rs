@@ -133,13 +133,51 @@ impl Banks {
         }
     }
 }
+pub fn width(profile: &crate::midi::Profile) -> usize {
+    profile
+        .controls
+        .len()
+        .saturating_sub(usize::from(profile.extra.master.is_some()))
+        .max(1)
+}
 impl App {
     pub fn bank_width(&self) -> usize {
-        self.profile
-            .controls
-            .len()
-            .saturating_sub(usize::from(self.profile.extra.master.is_some()))
-            .max(1)
+        width(&self.profile)
+    }
+    pub fn active_eq(&self) -> Option<&crate::eq::Eq> {
+        if self.session.unfocused || self.session.settings_open {
+            return None;
+        }
+        match self.mode {
+            crate::Mode::Eq => Some(&self.eq),
+            crate::Mode::Mic => Some(&self.mic),
+            _ => None,
+        }
+    }
+    pub fn current_bank(&self) -> usize {
+        self.active_eq().map_or_else(
+            || self.fader_page(),
+            |e| e.page.min(e.last_page(self.bank_width())),
+        )
+    }
+    pub fn select_bank(&mut self, page: usize) {
+        if self.active_eq().is_none() {
+            self.set_fader_page(page);
+            return;
+        }
+        let width = self.bank_width();
+        let eq = if self.mode == crate::Mode::Mic {
+            &mut self.mic
+        } else {
+            &mut self.eq
+        };
+        let old = eq.page;
+        eq.set_page(page, width);
+        if eq.page != old
+            && let crate::Source::Device(Some(l)) = &mut self.source
+        {
+            l.aux.rearm();
+        }
     }
     pub fn last_fader_page(&self) -> usize {
         self.mix.channel_count().saturating_sub(1) / self.bank_width()
@@ -165,6 +203,10 @@ impl App {
     pub fn controller_page(&mut self, page: usize) {
         if self.soundpad_active() || self.session.prefs.bindings.banks.pads == Layout::Sounds {
             self.session.soundpad.set_page(page);
+        } else if let Some(eq) = self.active_eq() {
+            if page <= eq.last_page(self.bank_width()) {
+                self.select_bank(page);
+            }
         } else if page <= self.last_fader_page() {
             self.set_fader_page(page);
         } else {
@@ -173,7 +215,7 @@ impl App {
         }
     }
     pub fn button_action(&mut self, action: Action) {
-        let page = self.fader_page();
+        let page = self.current_bank();
         let sounds = self.session.soundpad.page();
         match action {
             Action::Mute(i) => {
@@ -187,8 +229,8 @@ impl App {
                     self.session.soundpad.fire(i)
                 }
             }
-            Action::PrevFaders => self.set_fader_page(page.saturating_sub(1)),
-            Action::NextFaders => self.set_fader_page(page + 1),
+            Action::PrevFaders => self.select_bank(page.saturating_sub(1)),
+            Action::NextFaders => self.select_bank(page + 1),
             Action::PrevSounds => self.session.soundpad.set_page(sounds.saturating_sub(1)),
             Action::NextSounds => self
                 .session

@@ -1,5 +1,10 @@
 mod wayland;
-use crate::{App, Mode, i18n::t, key_actions, theme};
+use crate::{
+    App, Mode,
+    i18n::t,
+    icons::{self, Icon},
+    key_actions, theme,
+};
 use eframe::egui::*;
 
 #[derive(Default)]
@@ -240,13 +245,21 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
     let mut actions = key_actions::actions(app);
     let editor = &mut app.transport.keyboard;
     let map = &mut app.session.prefs.shortcuts;
+    let help = t(
+        "Press Ctrl or Alt with a key. Esc cancels. Shortcuts stay active in the tray.",
+        "Нажмите Ctrl или Alt и клавишу. Esc отменяет назначение. Сочетания работают и в трее.",
+    );
     ui.horizontal(|ui| {
-        ui.add_sized(
-            vec2(300., 32.) * s,
-            TextEdit::singleline(&mut editor.search)
-                .hint_text(t("Search actions", "Поиск действий")),
+        let (search, _) = ui.allocate_exact_size(vec2(300., 32.) * s, Sense::hover());
+        crate::panel::search_field(
+            ui,
+            search,
+            ui.id().with("action-search"),
+            &mut editor.search,
+            t("Search actions", "Поиск действий"),
+            s,
         );
-        let (r, _) = ui.allocate_exact_size(vec2(225., 30.) * s, Sense::hover());
+        let (r, _) = ui.allocate_exact_size(vec2(204., 32.) * s, Sense::hover());
         editor.assigned = theme::segments(
             ui,
             r,
@@ -261,7 +274,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
                 Some(false) => (t("Check notifications", "Проверьте уведомления"), pal.muted),
                 None => (t("Registering…", "Подключение…"), pal.muted),
             };
-            ui.colored_label(color, label);
+            ui.colored_label(color, label).on_hover_text(help);
         }
         if !editor.notice.is_empty() {
             ui.add(
@@ -271,15 +284,6 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
             .on_hover_text(&editor.notice);
         }
     });
-    ui.add_space(6. * s);
-    ui.label(
-        RichText::new(t(
-            "Press Ctrl or Alt with a key. Esc cancels. Shortcuts stay active in the tray.",
-            "Нажмите Ctrl или Alt и клавишу. Esc отменяет назначение. Сочетания работают и в трее.",
-        ))
-        .color(pal.muted)
-        .size(13. * s),
-    );
     ui.add_space(8. * s);
     let query = editor.search.trim().to_lowercase();
     actions.retain(|(id, name)| {
@@ -302,10 +306,20 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
                 let (id, label) = &actions[i];
                 let (row, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 42. * s), Sense::hover());
-                let cell = |x, w| {
-                    Rect::from_center_size(row.right_center() - vec2(x * s, 0.), vec2(w, 30.) * s)
+                ui.painter()
+                    .hline(row.x_range(), row.bottom(), Stroke::new(0.6_f32, pal.line));
+                let armed = editor.capture.as_ref() == Some(id);
+                let keys = if armed {
+                    Some(t("Press keys…", "Нажмите клавиши…"))
+                } else {
+                    map.get(id).map(String::as_str)
                 };
-                let name = Rect::from_min_max(row.min, row.right_bottom() - vec2(249. * s, 0.));
+                let button = ui.id().with(id);
+                let action = Rect::from_center_size(
+                    row.right_center() - vec2(15. * s, 0.),
+                    Vec2::splat(30. * s),
+                );
+                let (shortcut, name) = icons::shortcut(ui, row, button, keys, help, s);
                 ui.painter().with_clip_rect(name).text(
                     name.left_center(),
                     Align2::LEFT_CENTER,
@@ -313,22 +327,34 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
                     FontId::proportional(15. * s),
                     pal.fg,
                 );
-                ui.painter()
-                    .hline(row.x_range(), row.bottom(), Stroke::new(0.6_f32, pal.line));
-                let armed = editor.capture.as_ref() == Some(id);
-                let title = if armed {
-                    t("Press keys…", "Нажмите клавиши…")
-                } else {
-                    map.get(id).map_or(t("Assign", "Назначить"), String::as_str)
-                };
-                if theme::button(ui, cell(143., 182.), title, armed, s).clicked() {
+                if shortcut.clicked() {
                     editor.capture = (!armed).then(|| id.clone());
                     editor.notice.clear();
                 }
-                if map.contains_key(id)
-                    && theme::button(ui, cell(24., 38.), "×", false, s)
-                        .on_hover_text(t("Remove shortcut", "Снять сочетание"))
-                        .clicked()
+                if armed {
+                    if icons::icon_button(
+                        ui,
+                        action,
+                        button.with("cancel"),
+                        Icon::Close,
+                        t("Cancel (Esc)", "Отмена (Esc)"),
+                        s,
+                    )
+                    .clicked()
+                    {
+                        editor.capture = None;
+                        editor.notice.clear();
+                    }
+                } else if map.contains_key(id)
+                    && icons::icon_button(
+                        ui,
+                        action,
+                        button.with("remove"),
+                        Icon::Remove,
+                        t("Remove shortcut", "Снять сочетание"),
+                        s,
+                    )
+                    .clicked()
                 {
                     map.remove(id);
                     editor.capture = None;

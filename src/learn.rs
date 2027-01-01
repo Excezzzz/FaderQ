@@ -385,7 +385,11 @@ impl Learn {
                         }
                     });
                 refresh = ui
-                    .add(crate::theme::action(t("Refresh", "Обновить"), s))
+                    .add(crate::icons::action(
+                        crate::icons::Icon::Reset,
+                        t("Refresh", "Обновить"),
+                        s,
+                    ))
                     .clicked();
             });
             if refresh || !ui.data(|d| d.get_temp::<bool>("midi-listed".into()).unwrap_or_default())
@@ -618,7 +622,14 @@ impl Learn {
                     );
                     if let Some(index) = custom
                         && ui
-                            .add_enabled(!armed, crate::theme::action(t("Remove", "Удалить"), s))
+                            .add_enabled(
+                                !armed,
+                                crate::icons::action(
+                                    crate::icons::Icon::Remove,
+                                    t("Remove", "Удалить"),
+                                    s,
+                                ),
+                            )
                             .clicked()
                     {
                         remove = Some(index);

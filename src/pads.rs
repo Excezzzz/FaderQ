@@ -741,7 +741,11 @@ impl Editor {
                         }
                         if let Some(g) = group
                             && ui
-                                .add(theme::action(t("Customize group", "Настроить группу"), s))
+                                .add(crate::icons::action(
+                                    crate::icons::Icon::Edit,
+                                    t("Customize group", "Настроить группу"),
+                                    s,
+                                ))
                                 .clicked()
                         {
                             *g.layout(&mut bindings.banks) = Layout::Custom;
@@ -1132,7 +1136,8 @@ fn assignment(
     }
     ui.add_space(8. * s);
     let reset = ui
-        .add(theme::action(
+        .add(crate::icons::action(
+            crate::icons::Icon::Reset,
             t("Restore default", "Сбросить назначение"),
             s,
         ))
