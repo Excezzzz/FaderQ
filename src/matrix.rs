@@ -28,6 +28,8 @@ pub fn internal(name: &str) -> bool {
 
 #[derive(Default, Clone, PartialEq)]
 struct Plan {
+    automatic: bool,
+    primary: Option<(String, String)>,
     sends: Sends,
     outputs: BTreeMap<String, Settings>,
     existing: BTreeMap<String, String>,
@@ -132,6 +134,7 @@ impl App {
         let config = &self.mix.state.matrix;
         let inspect = self.mode == crate::Mode::Io && !self.session.settings_open;
         if !inspect
+            && !self.session.prefs.auto_eq
             && config.inputs.is_empty()
             && config.sends.is_empty()
             && self.session.matrix.worker.is_none()
@@ -140,6 +143,12 @@ impl App {
         }
         self.session.matrix.next = Some(now + Duration::from_millis(60));
         let mut plan = Plan {
+            automatic: self.session.prefs.auto_eq,
+            primary: self.output.as_ref().and_then(|eq| {
+                eq.routes
+                    .as_ref()
+                    .map(|r| (eq.node_name().to_owned(), r.original().to_owned()))
+            }),
             inputs: config.inputs.clone(),
             inspect,
             ..Default::default()
@@ -152,51 +161,52 @@ impl App {
                 .find(|c| &c.key == key)
                 .map_or(key.as_str(), |c| c.endpoint_key());
             plan.sends.insert(actual.to_owned(), outputs.clone());
-            for output in outputs {
-                if plan.outputs.contains_key(output)
-                    || plan.existing.contains_key(output)
-                    || pulse::processor_node(output)
-                {
+        }
+        let mut destinations: BTreeSet<_> = config.sends.values().flatten().collect();
+        if plan.automatic {
+            destinations.extend(self.mix.sinks.iter().map(|s| &s.key));
+        }
+        for output in destinations {
+            if !crate::routing::external(output) {
+                continue;
+            }
+            let settings = match config.profiles.get(output) {
+                Some(name) if name.is_empty() => {
+                    plan.existing.insert(output.clone(), output.clone());
                     continue;
                 }
-                let settings = match config.profiles.get(output) {
-                    Some(name) if name.is_empty() => {
-                        plan.existing.insert(output.clone(), output.clone());
-                        continue;
-                    }
-                    Some(name) if name != &self.session.active => {
-                        if !self.session.matrix.saved.contains_key(name) {
-                            match self.output_profile(name) {
-                                Ok(s) => {
-                                    self.session.matrix.saved.insert(name.clone(), s);
-                                }
-                                Err(e) => {
-                                    self.session
-                                        .notices
-                                        .track_warning("output-profile", &format!("{name} · {e}"));
-                                    continue;
-                                }
+                Some(name) if name != &self.session.active => {
+                    if !self.session.matrix.saved.contains_key(name) {
+                        match self.output_profile(name) {
+                            Ok(s) => {
+                                self.session.matrix.saved.insert(name.clone(), s);
+                            }
+                            Err(e) => {
+                                self.session
+                                    .notices
+                                    .track_warning("output-profile", &format!("{name} · {e}"));
+                                continue;
                             }
                         }
-                        self.session.matrix.saved[name].clone()
                     }
-                    _ => {
-                        if let Some(eq) = self.output.as_ref()
-                            && eq.routes.as_ref().is_some_and(|r| r.original() == output)
-                        {
-                            plan.existing.insert(output.clone(), eq.node_name().into());
-                            continue;
-                        }
-                        let mut s = self.eq.settings.clone();
-                        if !self.session.prefs.auto_eq {
-                            s.bypass = true;
-                            s.master = 1.;
-                        }
-                        s
+                    self.session.matrix.saved[name].clone()
+                }
+                _ => {
+                    if let Some(eq) = self.output.as_ref()
+                        && eq.routes.as_ref().is_some_and(|r| r.original() == output)
+                    {
+                        plan.existing.insert(output.clone(), eq.node_name().into());
+                        continue;
                     }
-                };
-                plan.outputs.insert(output.clone(), settings);
-            }
+                    let mut s = self.eq.settings.clone();
+                    if !self.session.prefs.auto_eq {
+                        s.bypass = true;
+                        s.master = 1.;
+                    }
+                    s
+                }
+            };
+            plan.outputs.insert(output.clone(), settings);
         }
         if let Err(e) = self.session.matrix.submit(plan) {
             self.error = e
@@ -207,14 +217,18 @@ impl App {
 #[derive(Default)]
 struct Graph {
     mirrors: BTreeMap<Vec<String>, Mirror>,
-    buses: BTreeMap<String, (u64, Output)>,
+    buses: BTreeMap<String, Output>,
     // Stream serial -> original sink and last destination set by this graph.
     moves: BTreeMap<u64, (String, String)>,
     id: u64,
 }
 impl Graph {
     fn sync(&mut self, plan: &Plan) -> Result<(), String> {
-        if plan.sends.is_empty() && self.moves.is_empty() && self.buses.is_empty() {
+        if !plan.automatic
+            && plan.sends.is_empty()
+            && self.moves.is_empty()
+            && self.buses.is_empty()
+        {
             return Ok(());
         }
         let sinks = pulse::sinks()?;
@@ -226,15 +240,41 @@ impl Graph {
         let mut failure = None;
         let mut targets = BTreeMap::new();
         for ch in &streams {
-            if targets.contains_key(&ch.key) {
+            // The same app may have two streams pinned to different devices.
+            // Follow the physical sink behind our last move until the user moves it.
+            let Some(current) = destination(ch.sink) else {
                 continue;
-            }
-            let Some(outputs) = plan.sends.get(&ch.key) else {
+            };
+            let before = self
+                .moves
+                .get(&ch.serial)
+                .filter(|(_, last)| last == current)
+                .map_or(current, |(name, _)| name.as_str());
+            let physical = plan
+                .primary
+                .as_ref()
+                .filter(|(eq, _)| eq == before)
+                .map_or(before, |(_, device)| device.as_str());
+            let automatic;
+            let outputs = if let Some(explicit) = plan.sends.get(&ch.key) {
+                explicit
+            } else if plan.automatic
+                && (plan.outputs.contains_key(physical)
+                    || plan.existing.contains_key(physical)
+                    || self.buses.contains_key(physical))
+            {
+                automatic = BTreeSet::from([physical.to_owned()]);
+                &automatic
+            } else {
                 continue;
             };
             let mut names = vec![];
             for key in outputs {
-                let Some(device) = present(key) else {
+                if present(key).is_none() {
+                    if let Some(bus) = self.buses.get(key) {
+                        names.push(bus.node_name().to_owned());
+                        used.insert(key.clone());
+                    }
                     failure = Some(format!("{} · {key}", t("Output offline", "Выход отключён")));
                     continue;
                 };
@@ -248,15 +288,11 @@ impl Graph {
                     continue;
                 };
                 if !used.contains(key) {
-                    if self
-                        .buses
-                        .get(key)
-                        .is_none_or(|(serial, _)| *serial != device.serial)
-                    {
+                    if !self.buses.contains_key(key) {
                         self.id += 1;
                         match Output::bus(settings, key, self.id) {
                             Ok(bus) => {
-                                self.buses.insert(key.clone(), (device.serial, bus));
+                                self.buses.insert(key.clone(), bus);
                             }
                             Err(e) => {
                                 failure = Some(e);
@@ -264,14 +300,14 @@ impl Graph {
                             }
                         }
                     }
-                    let bus = &mut self.buses.get_mut(key).unwrap().1;
+                    let bus = self.buses.get_mut(key).unwrap();
                     if let Err(e) = bus.update(settings) {
                         failure = Some(e);
                         continue;
                     }
                     used.insert(key.clone());
                 }
-                names.push(self.buses[key].1.node_name().to_owned());
+                names.push(self.buses[key].node_name().to_owned());
             }
             let target = match names.len() {
                 0 => continue,
@@ -294,7 +330,7 @@ impl Graph {
                     target
                 }
             };
-            targets.insert(ch.key.clone(), target);
+            targets.insert(ch.serial, target);
         }
         self.moves
             .retain(|serial, _| streams.iter().any(|ch| ch.serial == *serial));
@@ -302,7 +338,14 @@ impl Graph {
             let Some(current) = destination(ch.sink) else {
                 continue;
             };
-            if let Some(target) = targets.get(&ch.key) {
+            if self
+                .moves
+                .get(&ch.serial)
+                .is_some_and(|(_, last)| last != current)
+            {
+                self.moves.remove(&ch.serial);
+            }
+            if let Some(target) = targets.get(&ch.serial) {
                 // Registration in pipewire-pulse can lag the native registry by a tick.
                 if current == target || present(target).is_none() {
                     continue;
@@ -338,7 +381,7 @@ impl Graph {
         self.mirrors.retain(|names, m| {
             copies.contains(names) || self.moves.values().any(|v| v.1 == m.node_name())
         });
-        self.buses.retain(|key, (_, bus)| {
+        self.buses.retain(|key, bus| {
             used.contains(key)
                 || self.moves.values().any(|v| v.1 == bus.node_name())
                 || self.mirrors.keys().flatten().any(|n| n == bus.node_name())

@@ -41,7 +41,7 @@ struct route {
     uint64_t source, sink, from[2], to[2], original[2];
     int count, attempts;
     bool switched;
-    int missing;
+    char *sink_name;
     char playback[72];
     struct pw_filter *filter;
     void *input[2], *output[2];
@@ -279,8 +279,15 @@ static void start(struct object *src, struct object *sink) {
     if (!props)
         goto failed;
     pw_properties_setf(props, "application.id", "jack.%s", label);
-    if (!follow_default)
-        pw_properties_setf(props, "target.object", "%lu", (unsigned long)sink->serial);
+    r->sink_name = strdup(prop(sink, "node.name"));
+    if (!r->sink_name || !*r->sink_name) {
+        pw_properties_free(props);
+        goto failed;
+    }
+    if (!follow_default) {
+        pw_properties_set(props, "target.object", r->sink_name);
+        pw_properties_set(props, "node.linger", "true");
+    }
     r->filter = pw_filter_new(core, label, props);
     if (!r->filter)
         goto failed;
@@ -314,6 +321,7 @@ failed:
     if (r->filter)
         pw_filter_destroy(r->filter);
 skip:
+    free(r->sink_name);
     free(r);
 }
 static bool connected(struct object *port, struct object *dst) {
@@ -351,9 +359,21 @@ static void switch_ready(void) {
     }
 }
 static void restore(struct route *r) {
+    struct object *sink = named(r->sink_name);
+    if (!sink || strcmp(prop(sink, "media.class"), "Audio/Sink"))
+        return;
     for (int i = 0; i < r->count; i++) {
         struct object *a = by_serial(r->from[i]), *b = by_serial(r->to[i]);
-        if (!a || !b || connected(a, by_serial(r->sink)))
+        // A replug creates new ports even though the device name is stable.
+        if (!b)
+            for (struct object *o = objects; o; o = o->next)
+                if (o->kind == PORT && num(o, "node.id") == sink->id &&
+                    !strcmp(prop(o, "port.direction"), "in") &&
+                    !strcmp(prop(o, "audio.channel"), i ? "FR" : "FL")) {
+                    b = o;
+                    break;
+                }
+        if (!a || !b || connected(a, sink))
             continue;
         // A new connection made by the user overrides the original route.
         bool external = false;
@@ -373,6 +393,7 @@ static void dispose(struct route *r) {
         spa_hook_remove(&r->hook);
         pw_filter_destroy(r->filter);
     }
+    free(r->sink_name);
     free(r);
 }
 static void reconcile(void *data, uint64_t expirations) {
@@ -383,20 +404,15 @@ static void reconcile(void *data, uint64_t expirations) {
     for (struct route **p = &routes; *p;) {
         struct route *r = *p;
         struct object *in = named(r->playback);
-        bool valid = by_serial(r->source) && by_serial(r->sink) &&
+        // After cutover the original device is only needed for restoration.
+        // Keep the game connected while its output is temporarily unplugged.
+        bool valid = by_serial(r->source) && (r->switched || by_serial(r->sink)) &&
                      pw_filter_get_state(r->filter, NULL) != PW_FILTER_STATE_ERROR;
         bool linked = true;
         for (int i = 0; i < r->count; i++) {
-            valid = valid && by_serial(r->from[i]) && by_serial(r->to[i]);
+            valid = valid && by_serial(r->from[i]) && (r->switched || by_serial(r->to[i]));
             linked = linked && connected(by_serial(r->from[i]), in);
         }
-        if (r->switched && !ready(in)) {
-            if (++r->missing > 15)
-                valid = false;
-            else
-                schedule();
-        } else
-            r->missing = 0;
         if (!valid || (!r->switched && ++r->attempts > 35) || (r->switched && !linked)) {
             struct object *src = by_serial(r->source);
             if (src && by_serial(r->sink))

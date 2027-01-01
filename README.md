@@ -49,7 +49,7 @@ Zoom R8 was tested on EndeavourOS with PipeWire. Experimental profiles include Z
 
 Drag an unlocked channel number or EQ frequency label to move or swap assignments. Moving apps pins them. Click empty graph space to add a band, right-click a point to remove it and scroll over it to adjust Q.
 
-In Inputs / Outputs, read down an application column. Select multiple outputs for simultaneous playback. Adjust device volume in the Volume column. Each output can use Live EQ, Direct or a saved profile. Select one microphone per recording app. System releases the assignment. Apps can play through their previous device before detection or after disconnection. Routing does not guarantee audio privacy.
+In Inputs / Outputs, read down an application column. Select multiple outputs for simultaneous playback. Adjust device volume in the Volume column. Each output can use Live EQ, Direct or a saved profile. With processing enabled, FaderQ also applies that choice when an app selects a device directly. Explicit matrix assignments take priority. If the main USB output disconnects, EQ waits for the same device to return. Select one microphone per recording app. System releases the assignment. Apps can play through their previous device before detection or after disconnection. Routing does not guarantee audio privacy.
 
 ## Updates and removal
 

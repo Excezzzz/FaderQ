@@ -139,7 +139,9 @@ fn config(name: &str, source: Option<&str>, sink: Option<&str>, path: &str) -> S
         ""
     };
     let target = sink
-        .map(|sink| format!(r#"target.object = "{sink}" node.dont-fallback = true"#))
+        .map(|sink| {
+            format!(r#"target.object = "{sink}" node.dont-fallback = true node.linger = true"#)
+        })
         .unwrap_or_default();
     let (label, capture, playback) = if let Some(source) = source {
         (

@@ -9,7 +9,7 @@ use std::{
 
 const POLL: Duration = Duration::from_millis(650);
 
-fn external(name: &str) -> bool {
+pub(crate) fn external(name: &str) -> bool {
     !name.is_empty()
         && !pulse::processor_node(name)
         && !name.ends_with(".monitor")
@@ -93,7 +93,28 @@ impl Routes {
             return Ok(());
         }
         self.next = Instant::now() + POLL;
-        let count = self.refresh(enabled)?;
+        let sinks = pulse::sinks()?;
+        let current = pulse::default_sink()?;
+        // During a graph change Pulse can briefly report a placeholder.
+        if self.state == DefaultState::Virtual && current == "@DEFAULT_SINK@" {
+            return Ok(());
+        }
+        // Keep the virtual sink and its clients alive while WirePlumber
+        // waits for the named USB target. Rebuilding here adopts the fallback.
+        if enabled
+            && self.state == DefaultState::Virtual
+            && !sinks.iter().any(|s| s.key == self.original)
+            && sinks.iter().any(|s| s.key == self.virtual_sink)
+            && current == self.virtual_sink
+        {
+            self.status = format!(
+                "{} · {}",
+                t("Waiting for output", "Ожидание выхода"),
+                self.original
+            );
+            return Ok(());
+        }
+        let count = self.refresh(enabled, &sinks, current)?;
         self.enabled = enabled;
         self.status = match self.state {
             DefaultState::User => {
@@ -110,8 +131,12 @@ impl Routes {
         Ok(())
     }
 
-    fn refresh(&mut self, enabled: bool) -> Result<usize, String> {
-        let sinks = pulse::sinks()?;
+    fn refresh(
+        &mut self,
+        enabled: bool,
+        sinks: &[pulse::Endpoint],
+        current: String,
+    ) -> Result<usize, String> {
         let sink = |name: &str| {
             sinks
                 .iter()
@@ -119,7 +144,6 @@ impl Routes {
                 .ok_or_else(|| format!("{} {name}", t("Missing output", "Не найден выход")))
         };
         let eq = sink(&self.virtual_sink)?;
-        let current = pulse::default_sink()?;
         if enabled && !self.enabled && self.state == DefaultState::User {
             if current != self.original {
                 return Err(t(
@@ -214,7 +238,7 @@ impl Routes {
 
     pub fn sync(&mut self, restore: bool) -> Result<usize, String> {
         if !restore {
-            return self.refresh(self.enabled);
+            return self.refresh(self.enabled, &pulse::sinks()?, pulse::default_sink()?);
         }
         let sinks = pulse::sinks()?;
         if self.state == DefaultState::Virtual
