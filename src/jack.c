@@ -239,17 +239,43 @@ static void *audio_port(struct route *r, enum pw_direction dir, const char *name
                               NULL, 0);
 }
 
+// OpenAL does not reconnect its JACK outputs after a device disappears.
+// Only adopt an unpatched, unambiguous stereo pair. Never replace a custom patch.
+static bool orphan_pair(struct object *src, uint64_t from[2]) {
+    if (strncmp(prop(src, "node.name"), "alsoft", 6))
+        return false;
+    for (struct object *o = objects; o; o = o->next) {
+        if (o->kind == LINK && num(o, "link.output.node") == src->id)
+            return false;
+        if (o->kind != PORT || num(o, "node.id") != src->id ||
+            strcmp(prop(o, "port.direction"), "out"))
+            continue;
+        const char *name = prop(o, "port.name");
+        int i = !strcmp(name, "channel_1") ? 0 : !strcmp(name, "channel_2") ? 1 : -1;
+        if (i < 0 || from[i] || !strstr(prop(o, "format.dsp"), "audio"))
+            return false;
+        from[i] = o->serial;
+    }
+    return from[0] && from[1];
+}
+
 static void start(struct object *src, struct object *sink) {
     struct route *r = calloc(1, sizeof *r);
     if (!r)
         return;
     r->source = src->serial;
-    r->sink = sink->serial;
+    if (!sink) {
+        if (!orphan_pair(src, r->from))
+            goto skip;
+        r->count = 2;
+    } else {
+        r->sink = sink->serial;
+    }
     // Leave complex multi-output patches alone. Keep each physical channel pairing.
     for (struct object *o = objects; o; o = o->next) {
         if (o->kind != LINK || num(o, "link.output.node") != src->id)
             continue;
-        if (num(o, "link.input.node") != sink->id || r->count == 2)
+        if (!sink || num(o, "link.input.node") != sink->id || r->count == 2)
             goto skip;
         struct object *a = by_id(num(o, "link.output.port")), *b = by_id(num(o, "link.input.port"));
         if (!a || !b || !strstr(prop(a, "format.dsp"), "audio"))
@@ -264,7 +290,7 @@ static void start(struct object *src, struct object *sink) {
         r->original[i] = o->serial;
         r->count++;
     }
-    if (r->count != 2 || !src->serial || !sink->serial)
+    if (r->count != 2 || !src->serial || (sink && !sink->serial))
         goto skip;
     struct object *client = by_id(num(src, "client.id"));
     const char *app = prop(client, "application.name");
@@ -286,9 +312,9 @@ static void start(struct object *src, struct object *sink) {
     snprintf(r->playback, sizeof r->playback, "fq-jack-out-%lu", (unsigned long)r->source);
     // Keep an explicit secondary output on its own device. Only the sink
     // receiving FaderQ EQ should follow the default through EQ and bypass.
-    bool follow_default = false;
+    bool follow_default = !sink;
     for (struct object *o = objects; o; o = o->next) {
-        if (o->kind != LINK || num(o, "link.input.node") != sink->id)
+        if (!sink || o->kind != LINK || num(o, "link.input.node") != sink->id)
             continue;
         const char *from = prop(by_id(num(o, "link.output.node")), "node.name");
         if (!strncmp(from, "faderq.eq.", 10) && strstr(from, ".out"))
@@ -302,7 +328,7 @@ static void start(struct object *src, struct object *sink) {
         goto failed;
     pw_properties_setf(props, "application.id", "jack.%s", label);
     r->sink_name = strdup(prop(sink, "node.name"));
-    if (!r->sink_name || !*r->sink_name) {
+    if (!r->sink_name || (sink && !*r->sink_name)) {
         pw_properties_free(props);
         goto failed;
     }
@@ -372,11 +398,13 @@ static void switch_ready(void) {
         if (!connected(by_serial(r->from[0]), in) || !connected(by_serial(r->from[1]), in) ||
             !ready(in))
             continue;
-        struct object *left = by_serial(r->original[0]), *right = by_serial(r->original[1]);
-        if (!left || !right)
-            continue;
-        pw_registry_destroy(registry, left->id);
-        pw_registry_destroy(registry, right->id);
+        if (r->sink) {
+            struct object *left = by_serial(r->original[0]), *right = by_serial(r->original[1]);
+            if (!left || !right)
+                continue;
+            pw_registry_destroy(registry, left->id);
+            pw_registry_destroy(registry, right->id);
+        }
         r->switched = true;
         struct object *src = by_serial(r->source);
         if (src)
@@ -384,6 +412,8 @@ static void switch_ready(void) {
     }
 }
 static void restore(struct route *r) {
+    if (!r->sink)
+        return; // No original links to put back.
     struct object *sink = named(r->sink_name);
     if (!sink || strcmp(prop(sink, "media.class"), "Audio/Sink"))
         return;
@@ -432,12 +462,19 @@ static void reconcile(void *data, uint64_t expirations) {
         struct object *in = named(r->playback);
         // After cutover the original device is only needed for restoration.
         // Keep the game connected while its output is temporarily unplugged.
-        bool valid = by_serial(r->source) && (r->switched || by_serial(r->sink)) &&
+        bool valid = by_serial(r->source) && (!r->sink || r->switched || by_serial(r->sink)) &&
                      pw_filter_get_state(r->filter, NULL) != PW_FILTER_STATE_ERROR;
         bool linked = true;
         for (int i = 0; i < r->count; i++) {
-            valid = valid && by_serial(r->from[i]) && (r->switched || by_serial(r->to[i]));
+            valid = valid && by_serial(r->from[i]) && (!r->sink || r->switched || by_serial(r->to[i]));
             linked = linked && connected(by_serial(r->from[i]), in);
+        }
+        if (!r->sink) {
+            struct object *source = by_serial(r->source);
+            for (struct object *o = objects; source && o; o = o->next)
+                if (o->kind == LINK && num(o, "link.output.node") == source->id &&
+                    (!in || num(o, "link.input.node") != in->id))
+                    valid = false;
         }
         if (!valid || (!r->switched && ++r->attempts > 35) || (r->switched && !linked)) {
             struct object *src = by_serial(r->source);
@@ -476,12 +513,19 @@ static void reconcile(void *data, uint64_t expirations) {
         p = &r->next;
     }
     for (struct object *o = objects; o; o = o->next) {
-        if (o->kind != LINK)
+        struct object *src, *sink;
+        if (o->kind == LINK) {
+            src = by_id(num(o, "link.output.node"));
+            sink = by_id(num(o, "link.input.node"));
+            if (strcmp(prop(sink, "media.class"), "Audio/Sink"))
+                continue;
+        } else if (o->kind == NODE && !strncmp(prop(o, "node.name"), "alsoft", 6)) {
+            src = o;
+            sink = NULL;
+        } else {
             continue;
-        struct object *src = by_id(num(o, "link.output.node")),
-                      *sink = by_id(num(o, "link.input.node"));
-        if (!src || strcmp(prop(src, "client.api"), "jack") ||
-            strcmp(prop(sink, "media.class"), "Audio/Sink"))
+        }
+        if (!src || strcmp(prop(src, "client.api"), "jack"))
             continue;
         if (src->retry_at > now_ms()) {
             schedule_at(src->retry_at);

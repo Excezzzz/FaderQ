@@ -168,11 +168,23 @@ jobs:
          inputs.publish == format('publish v{0}', needs.ubuntu.outputs.version))
       )
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 60
     permissions:
+      actions: read
       contents: write
     concurrency: release-${{ needs.ubuntu.outputs.version }}
     steps:
+      - name: Wait for earlier tag builds before updating Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          while true; do
+            older=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/linux.yml/runs?event=push&per_page=50" \
+              | jq '.workflow_runs[] | select(.id < (env.GITHUB_RUN_ID | tonumber) and .status != "completed" and (.head_branch // "" | startswith("v"))) | .id')
+            [[ -n "$older" ]] || break
+            echo "Waiting for earlier release runs $older"
+            sleep 30
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
