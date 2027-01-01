@@ -36,6 +36,12 @@ Start with eight channels and add up to 64. Use the lock beside a channel to res
 
 Zoom R8 was tested on EndeavourOS with PipeWire. Experimental profiles include Zoom R16/R24, Korg nanoKONTROL2, AKAI MIDImix, Behringer X-Touch, X-Touch Mini and BCF2000, Novation Launch Control XL Mk1/Mk2, PreSonus FaderPort v2 and Mackie Control Universal.
 
+**Automatic strips on Linux.** FaderQ ranks playing apps by approximate playback time observed in this profile since boot. Paused streams that have never played stay out of automatic slots. A new player can take the first inactive automatic slot. Use **By activity** to reorder the mixer without moving locks or Master. Unassigning an app hides it until its stream closes or you reload the profile. Playback is based on stream state, so an app continuously sending silence counts as playing.
+
+**Custom Zoom R8 firmware on Linux.** For custom R8 builds with MIDI feedback, create an empty file named `r8-custom` in `$XDG_CONFIG_HOME/FaderQ` (normally `~/.config/FaderQ`) and reconnect MIDI. Pads 1–8 toggle mute on the first eight strips. MASTER toggles the main output. MIDI Learn overrides these defaults. The status LEDs show red for muted and green for unmuted strips. With custom firmware 1.18, empty strips go dark when the last stream disconnects. Firmware 1.20 adds strip names and mute lights for eight banks of pads. The first pad hit after a bank change tells FaderQ which bank to display. Remove the file and reconnect MIDI to disable this mode.
+
+**Other controllers on Linux.** Experimental mute feedback uses the factory mappings and requires a matching MIDI output. For nanoKONTROL2, set LED Mode to External. X-Touch Mini uses Global Channel 1. Motorized faders are not driven.
+
 ## Linux controls
 
 | Screen | What you can do |

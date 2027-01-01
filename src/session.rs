@@ -359,6 +359,14 @@ impl App {
         self.mix.restore(saved.channels);
         self.mix.pan_target = None;
         self.mix.state = saved.mix;
+        if matches!(self.source, crate::Source::Device(_)) {
+            self.mix.begin_session(
+                std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+            );
+        }
         self.reset_pickup();
         self.session.audio_error.clear();
         self.session.next_audio = Instant::now();

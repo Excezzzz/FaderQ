@@ -254,14 +254,8 @@ pub fn show(ctx: &Context, app: &mut App) {
                     title.right_center() - vec2(84., 4.) * s,
                     vec2(168., 31.) * s,
                 );
-                if crate::console::button(
-                    ui,
-                    sort,
-                    tr("Sort auto   A–Z", "Автоканалы   А–Я"),
-                    false,
-                    s,
-                )
-                .clicked()
+                if crate::console::button(ui, sort, tr("By activity", "По активности"), false, s)
+                    .clicked()
                 {
                     app.mix.sort_auto();
                 }

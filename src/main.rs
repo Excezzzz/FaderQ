@@ -327,10 +327,26 @@ impl App {
             return;
         }
         if let Source::Device(Some(live)) = &mut self.source
+            && let Some(feedback) = &mut live.feedback
+        {
+            feedback.observe(data);
+        }
+        if let Source::Device(Some(live)) = &mut self.source
             && let Some((key, event)) = midi::decode(data)
             && let Some(action) = self.transport.midi.intercept(&live.name, key, event)
         {
             self.learned(action);
+            return;
+        }
+        if let Source::Device(Some(live)) = &self.source
+            && live.feedback.as_ref().is_some_and(zoom::Feedback::custom)
+            && let Some((Key::Note(ch, n), event)) = midi::decode(data)
+            && let Some(index) = zoom::mute_target(ch, n, self.mix.channel_count())
+        {
+            if matches!(event, Event::Press) && !self.state.held.contains(&(ch, n)) {
+                self.mix.mute(index);
+            }
+            self.state.receive(&self.profile, data);
             return;
         }
         let mut toggle = None;
@@ -560,6 +576,11 @@ impl App {
             || (self.session.settings_open && self.session.settings_tab == 1);
         if matches!(self.source, Source::Device(_)) {
             self.mix.tick(inputs);
+            if let Source::Device(Some(live)) = &mut self.source
+                && let Some(feedback) = &mut live.feedback
+            {
+                feedback.sync(&live.name, &self.mix);
+            }
             ctx.request_repaint_after(Duration::from_millis(60));
         }
         if matches!(self.source, Source::Device(_)) {

@@ -219,5 +219,11 @@ jobs:
             fi
             options=(--target "$GITHUB_SHA")
           fi
+          notes="$RUNNER_TEMP/notes.md"
+          : > "$notes"
+          if [[ -n $TAG_OBJECT ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/tags/$TAG_OBJECT" --jq '.message' >> "$notes"
+          fi
+          echo "Installation and usage: https://github.com/$GITHUB_REPOSITORY/blob/$tag/README.md" >> "$notes"
           gh release create "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
-            --notes "Installation and usage: https://github.com/$GITHUB_REPOSITORY/blob/$tag/README.md" --latest --title "FaderQ $tag" "${options[@]}"
+            --notes-file "$RUNNER_TEMP/notes.md" --latest --title "FaderQ $tag" "${options[@]}"

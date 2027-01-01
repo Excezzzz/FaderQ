@@ -93,6 +93,7 @@ pub struct Channel {
     pub pan: f32,
     pub stereo: bool,
     pub muted: bool,
+    pub playing: bool,
     pub picked: bool,
     pending: Option<f32>,
     pending_pan: Option<f32>,
@@ -142,6 +143,10 @@ pub struct MixState {
     pub pans: BTreeMap<String, f32>,
     pub mutes: BTreeMap<String, bool>,
     pub empty: BTreeSet<usize>,
+    #[serde(default)]
+    boot: String,
+    #[serde(default)]
+    activity: BTreeMap<String, u64>,
 }
 #[derive(Default)]
 pub struct Mixer {
@@ -157,6 +162,10 @@ pub struct Mixer {
     pub state: MixState,
     discovery: Option<Discovery>,
     startup: bool,
+    activity_tick: Option<Instant>,
+    playback: BTreeMap<String, Duration>,
+    rank_on_load: bool,
+    dismissed: BTreeSet<String>,
     refresh: Option<Instant>,
     write: Option<Instant>,
 
@@ -231,6 +240,7 @@ fn channels(rows: Vec<Endpoint>, sink: bool) -> Vec<Channel> {
             }
             ch.level = ch.level.max(level);
             ch.muted &= muted;
+            ch.playing |= !v.corked;
         } else {
             res.push(Channel {
                 key,
@@ -243,6 +253,7 @@ fn channels(rows: Vec<Endpoint>, sink: bool) -> Vec<Channel> {
                 pan: pan.unwrap_or_default(),
                 stereo: pan.is_some(),
                 muted,
+                playing: !v.corked,
                 ..Default::default()
             });
         }
@@ -478,8 +489,55 @@ impl Mixer {
         }
     }
 
-    /// Compact and alphabetize only automatic assignments, keeping manual
-    /// bindings, explicitly empty strips and the output at their positions.
+    pub fn begin_session(&mut self, boot: String) {
+        if self.state.boot.is_empty() {
+            // Previous releases treated Clear as a permanent reservation.
+            self.state.empty.clear();
+        }
+        if boot.is_empty() || self.state.boot != boot {
+            self.state.activity.clear();
+        }
+        self.state.boot = boot;
+        for i in 0..self.channel_count() {
+            if self.is_auto(i) && !self.state.activity.contains_key(&self.strips[i].key) {
+                self.free_slot(i);
+            }
+        }
+        self.activity_tick = None;
+        self.playback.clear();
+        self.rank_on_load = true;
+        self.dismissed.clear();
+    }
+
+    fn observe_activity(&mut self, now: Instant) {
+        // Count playback time once per application, even with multiple streams.
+        // Persist in coarse intervals to avoid writing SQLite on every poll.
+        let elapsed = self
+            .activity_tick
+            .replace(now)
+            .map(|last| {
+                now.saturating_duration_since(last)
+                    .min(Duration::from_secs(2))
+            })
+            .unwrap_or_default();
+        for app in self.apps.iter().filter(|a| a.playing) {
+            let time = self.state.activity.entry(app.key.clone()).or_insert(1);
+            let pending = self.playback.entry(app.key.clone()).or_default();
+            *pending += elapsed;
+            if pending.as_secs() >= 10 {
+                *time = time.saturating_add(10);
+                *pending -= Duration::from_secs(10);
+            }
+        }
+        self.apps.sort_by_key(|a| {
+            (
+                !a.playing,
+                std::cmp::Reverse(self.state.activity.get(&a.key).copied().unwrap_or_default()),
+            )
+        });
+    }
+
+    /// Keep manual pins and Master in place. Never reshuffle on timer ticks.
     pub fn sort_auto(&mut self) {
         let mut slots = Vec::new();
         let mut apps = Vec::new();
@@ -492,7 +550,15 @@ impl Mixer {
                 apps.push((i, std::mem::take(&mut self.strips[i])));
             }
         }
-        apps.sort_by_cached_key(|(_, c)| (c.ids.is_empty(), c.label.to_lowercase(), c.key.clone()));
+        apps.sort_by_cached_key(|(_, c)| {
+            (
+                !c.playing,
+                c.ids.is_empty(),
+                std::cmp::Reverse(self.state.activity.get(&c.key).copied().unwrap_or_default()),
+                c.label.to_lowercase(),
+                c.key.clone(),
+            )
+        });
         for (i, (old, mut c)) in slots.into_iter().zip(apps) {
             // Pending writes belong to the application, pickup to the physical fader.
             c.picked &= old == i;
@@ -546,6 +612,11 @@ impl Mixer {
         });
         self.apps = channels(streams, false);
         self.match_locked_builds();
+        if self.live {
+            self.dismissed
+                .retain(|key| self.apps.iter().any(|a| &a.key == key));
+            self.observe_activity(Instant::now());
+        }
         self.sinks = channels(sinks, true);
         self.sinks.retain(|s| !crate::matrix::internal(&s.key));
         let master = self.strips.len() - 1;
@@ -591,6 +662,7 @@ impl Mixer {
                     self.pan_target = None;
                 }
                 self.baseline.remove(&c.key);
+                c.playing = false;
                 c.ids.clear();
                 c.widths.clear();
                 c.serials.clear();
@@ -601,16 +673,31 @@ impl Mixer {
             }
         }
         self.fill_and_restore(restore);
+        if self.rank_on_load && self.apps.iter().any(|a| a.playing) {
+            self.rank_on_load = false;
+            self.sort_auto();
+        }
     }
     fn fill_and_restore(&mut self, mut restore: Vec<(usize, Vec<String>)>) {
         let master = self.strips.len() - 1;
         for a in &self.apps {
+            if self.live
+                && (self.dismissed.contains(&a.key)
+                    || (!a.playing && !self.state.activity.contains_key(&a.key)))
+            {
+                continue;
+            }
             if !self.strips[..master].iter().any(|c| c.key == a.key)
                 // All returning apps have already reclaimed their channels in merge.
                 && let Some(i) = (0..master)
-                    .filter(|&i| self.is_auto(i) && self.strips[i].ids.is_empty())
-                    .min_by_key(|&i| !self.strips[i].key.is_empty())
+                    .filter(|&i| self.is_auto(i) && (self.strips[i].ids.is_empty() ||
+                        (self.live && a.playing && !self.strips[i].playing)))
+                    .min_by_key(|&i| {
+                        let c = &self.strips[i];
+                        !self.live && !c.key.is_empty()
+                    })
             {
+                restore.retain(|(slot, _)| *slot != i);
                 self.state.auto_keys.remove(&self.strips[i].key);
                 self.strips[i] = a.clone();
                 self.state.auto_keys.insert(a.key.clone());
@@ -658,11 +745,16 @@ impl Mixer {
         }
         self.invalidate_read();
         let key = &self.strips[i].key;
+        if self.live && !self.strips[i].ids.is_empty() {
+            self.dismissed.insert(key.clone());
+        }
         self.state.levels.remove(key);
         self.state.pans.remove(key);
         self.state.mutes.remove(key);
         self.free_slot(i);
-        self.state.empty.insert(i);
+        if !self.live {
+            self.state.empty.insert(i);
+        }
     }
     pub fn can_reset(&self, i: usize) -> bool {
         self.baseline.contains_key(&self.strips[i].key) && !self.strips[i].ids.is_empty()
@@ -978,6 +1070,7 @@ impl Mixer {
             Err(e) => {
                 self.error = e;
                 for c in &mut self.strips {
+                    c.playing = false;
                     c.ids.clear();
                     c.picked = false;
                 }

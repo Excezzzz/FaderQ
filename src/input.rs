@@ -9,6 +9,8 @@ use std::sync::mpsc::{self, Receiver};
 pub struct Live {
     pub name: String,
     pub aux: Aux,
+    #[cfg(target_os = "linux")]
+    pub feedback: Option<crate::zoom::Feedback>,
     port: MidiInputPort,
     probe: MidiInput,
     _connection: MidiInputConnection<()>,
@@ -180,6 +182,8 @@ impl Live {
         Ok((
             Self {
                 aux: Aux::default(),
+                #[cfg(target_os = "linux")]
+                feedback: crate::zoom::Feedback::enabled(profile.port),
                 name,
                 port,
                 probe,

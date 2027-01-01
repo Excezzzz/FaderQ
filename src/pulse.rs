@@ -30,6 +30,7 @@ pub struct Endpoint {
     pub raw: ChannelVolumes,
     pub map: Map,
     pub muted: bool,
+    pub corked: bool,
     pub channels: u8,
 }
 pub const APP_MAX: f32 = 1.584_893_2; // 10^(12/60) in Pulse units
@@ -241,6 +242,7 @@ pub fn sinks() -> Result<Vec<Endpoint>, String> {
             map: v.channel_map,
             volume: v.volume.max().0 as f32 / 65536.,
             muted: v.mute,
+            corked: false,
             channels: v.volume.len(),
         })
     )
@@ -369,6 +371,7 @@ pub fn playback() -> Result<Vec<Endpoint>, String> {
             map: v.channel_map,
             volume: v.volume.max().0 as f32 / 65536.,
             muted: v.mute,
+            corked: v.corked,
             channels: v.volume.len(),
         })
     })
