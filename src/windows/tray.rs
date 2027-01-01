@@ -7,6 +7,9 @@ use windows::{
         Foundation::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::{
+            Input::KeyboardAndMouse::{
+                HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
+            },
             Shell::{
                 NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
                 Shell_NotifyIconW,
@@ -72,6 +75,7 @@ pub fn single_instance() -> Result<Option<Instance>, String> {
 
 pub enum Action {
     Show,
+    Hotkey(u16),
     Quit,
 }
 
@@ -171,6 +175,26 @@ impl Tray {
         }
     }
 
+    // A chord packs the modifier mask above its virtual key. It is also
+    // a stable, window-local registration ID below the Win32 0xC000 limit.
+    pub fn register(&self, chord: u16) -> Result<(), String> {
+        unsafe {
+            RegisterHotKey(
+                Some(self.0.icon.hWnd),
+                chord.into(),
+                HOT_KEY_MODIFIERS(u32::from(chord >> 8)) | MOD_NOREPEAT,
+                u32::from(chord & 0xff),
+            )
+        }
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn unregister(&self, chord: u16) {
+        unsafe {
+            let _ = UnregisterHotKey(Some(self.0.icon.hWnd), chord.into());
+        }
+    }
+
     pub fn poll(&self) -> Option<Action> {
         self.0.actions.borrow_mut().pop_front()
     }
@@ -197,6 +221,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             return DefWindowProcW(hwnd, msg, wp, lp);
         };
         let action = match msg {
+            WM_HOTKEY => Some(Action::Hotkey(wp.0 as u16)),
             SHOW => Some(Action::Show),
             CALLBACK => match lp.0 as u32 {
                 WM_LBUTTONUP => Some(Action::Show),

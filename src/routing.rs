@@ -48,9 +48,29 @@ enum DefaultState {
     User,
 }
 
+#[derive(Default)]
+struct LinkWatch {
+    healthy: bool,
+    missing: Option<Instant>,
+}
+impl LinkWatch {
+    fn broken(&mut self, now: Instant, observed: u32, required: u32) -> bool {
+        if required == 0 || observed >= required {
+            self.missing = None;
+            self.healthy |= required > 0;
+            return false;
+        }
+        // Only rebuild after a previously working connection deteriorates.
+        // A newly created filter cannot enter an endless rebuild loop.
+        self.healthy
+            && now.duration_since(*self.missing.get_or_insert(now)) >= Duration::from_secs(2)
+    }
+}
+
 pub struct Routes {
     // The saved Master can differ from the system default at startup.
     initial_default: Option<String>,
+    links: LinkWatch,
     original: String,
     virtual_sink: String,
     state: DefaultState,
@@ -68,7 +88,7 @@ impl Routes {
 
     pub fn claim(&mut self, default: String) -> Result<(), String> {
         self.initial_default = Some(default);
-        let result = self.processing(true);
+        let result = self.processing(true, || 0);
         self.initial_default = None;
         result
     }
@@ -87,6 +107,7 @@ impl Routes {
         wait_for_device(|| Ok(pulse::sinks()?.iter().any(|s| s.key == name)))?;
         Ok(Self {
             initial_default: None,
+            links: LinkWatch::default(),
             original,
             virtual_sink: name.to_owned(),
             state: DefaultState::Original,
@@ -98,7 +119,11 @@ impl Routes {
         })
     }
 
-    pub fn processing(&mut self, enabled: bool) -> Result<(), String> {
+    pub fn processing(
+        &mut self,
+        enabled: bool,
+        connected: impl FnOnce() -> u32,
+    ) -> Result<(), String> {
         if Instant::now() < self.next && enabled == self.enabled {
             return Ok(());
         }
@@ -106,6 +131,22 @@ impl Routes {
         let sinks = pulse::sinks()?;
         let current = pulse::default_sink()?;
         // During a graph change Pulse can briefly report a placeholder.
+        let required =
+            if enabled && self.state == DefaultState::Virtual && current == self.virtual_sink {
+                sinks
+                    .iter()
+                    .find(|s| s.key == self.original)
+                    .map_or(0, |s| u32::from(s.channels.min(2)))
+            } else {
+                0
+            };
+        if self.links.broken(Instant::now(), connected(), required) {
+            return Err(t(
+                "EQ output link lost · Reconnecting…",
+                "Связь с выходом EQ потеряна · Переподключение…",
+            )
+            .into());
+        }
         if self.state == DefaultState::Virtual && current == "@DEFAULT_SINK@" {
             return Ok(());
         }

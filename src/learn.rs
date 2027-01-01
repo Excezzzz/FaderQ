@@ -96,7 +96,7 @@ fn label(slot: Option<usize>) -> String {
         |i| format!("{} {}", t("CH", "Канал"), i + 1),
     )
 }
-fn key_name(key: Key) -> String {
+pub fn key_name(key: Key) -> String {
     let ch = t("Ch", "Кан.");
     match key {
         Key::Bend(c) => format!("Pitch bend · {ch} {}", c + 1),
@@ -169,6 +169,48 @@ impl Learn {
     pub fn port(&self) -> Option<&str> {
         self.config.port.as_deref()
     }
+    #[cfg(target_os = "linux")]
+    pub fn buttons<'a>(&'a self, port: &'a str) -> impl Iterator<Item = Key> + 'a {
+        self.config
+            .mappings
+            .iter()
+            .filter(move |m| m.device == port && m.control.button())
+            .map(|m| m.key)
+    }
+    #[cfg(target_os = "linux")]
+    pub fn description(&self, port: &str, key: Key) -> Option<String> {
+        self.config
+            .mappings
+            .iter()
+            .find(|m| m.device == port && m.key == key)
+            .map(|m| {
+                if m.control.channel() {
+                    format!("{} · {}", m.control.label(), label(m.slot))
+                } else {
+                    m.control.label().into()
+                }
+            })
+    }
+    #[cfg(target_os = "linux")]
+    pub fn learning(&mut self) -> bool {
+        !self.expire() && self.armed.is_some()
+    }
+    #[cfg(target_os = "linux")]
+    pub fn has_mapping(&self, port: &str, key: Key) -> bool {
+        self.config
+            .mappings
+            .iter()
+            .any(|m| m.device == crate::input::stable(port) && m.key == key)
+    }
+    #[cfg(target_os = "linux")]
+    pub fn unbind(&mut self, port: &str, key: Key) {
+        if self.has_mapping(port, key) {
+            self.config
+                .mappings
+                .retain(|m| m.device != crate::input::stable(port) || m.key != key);
+            self.save();
+        }
+    }
     pub fn cancel(&mut self) {
         self.armed = None;
     }
@@ -185,6 +227,19 @@ impl Learn {
         self.held.clear();
         self.blocked = None;
     }
+    #[cfg(target_os = "linux")]
+    pub fn learned_faders<'a>(
+        &'a self,
+        port: &'a str,
+    ) -> impl Iterator<Item = (Key, Option<usize>)> + 'a {
+        let device = crate::input::stable(port);
+        self.config
+            .mappings
+            .iter()
+            .filter(move |m| m.device == device && m.control == Control::Fader)
+            .map(|m| (m.key, m.slot))
+    }
+
     pub fn fader_bound(
         &self,
         port: &str,
@@ -308,50 +363,60 @@ impl Learn {
             let r = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(width, 32.) * s);
             crate::theme::dropdown(ui, key, r, s)
         };
-        let old = self.config.port.clone();
-        let mut refresh = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.label(t("MIDI input", "MIDI-вход"));
-            select(ui, "midi-source", 300.)
-                .selected_text(self.port().unwrap_or(t("Automatic", "Автоматически")))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(
-                        &mut self.config.port,
-                        None,
-                        t("Automatic", "Автоматически"),
-                    );
-                    for name in &self.ports {
-                        ui.selectable_value(&mut self.config.port, Some(name.clone()), name);
-                    }
-                });
-            refresh = ui
-                .add(crate::theme::action(t("Refresh", "Обновить"), s))
-                .clicked();
-        });
-        if refresh || !ui.data(|d| d.get_temp::<bool>("midi-listed".into()).unwrap_or_default()) {
-            ui.data_mut(|d| d.insert_temp("midi-listed".into(), true));
-            match crate::input::ports() {
-                Ok(names) => self.ports = names,
-                Err(e) => post(
-                    format!(
-                        "{} · {e}",
-                        t(
-                            "Could not list MIDI inputs",
-                            "Не удалось получить список MIDI-входов"
-                        )
+        #[cfg(target_os = "linux")]
+        let choose_port = port.is_none();
+        #[cfg(windows)]
+        let choose_port = true;
+        if choose_port {
+            let old = self.config.port.clone();
+            let mut refresh = false;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(t("MIDI input", "MIDI-вход"));
+                select(ui, "midi-source", 300.)
+                    .selected_text(self.port().unwrap_or(t("Automatic", "Автоматически")))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut self.config.port,
+                            None,
+                            t("Automatic", "Автоматически"),
+                        );
+                        for name in &self.ports {
+                            ui.selectable_value(&mut self.config.port, Some(name.clone()), name);
+                        }
+                    });
+                refresh = ui
+                    .add(crate::theme::action(t("Refresh", "Обновить"), s))
+                    .clicked();
+            });
+            if refresh || !ui.data(|d| d.get_temp::<bool>("midi-listed".into()).unwrap_or_default())
+            {
+                ui.data_mut(|d| d.insert_temp("midi-listed".into(), true));
+                match crate::input::ports() {
+                    Ok(names) => self.ports = names,
+                    Err(e) => post(
+                        format!(
+                            "{} · {e}",
+                            t(
+                                "Could not list MIDI inputs",
+                                "Не удалось получить список MIDI-входов"
+                            )
+                        ),
+                        true,
                     ),
-                    true,
-                ),
+                }
+            }
+            if old != self.config.port {
+                self.disconnected();
+                self.changed = true;
+                self.save();
+                return;
             }
         }
-        if old != self.config.port {
-            self.disconnected();
-            self.changed = true;
-            self.save();
-            return;
-        }
         let Some(port) = port else {
-            ui.weak(t("Connect a controller and enable MIDI control. Select its input here for a custom layout.", "Подключите контроллер и включите управление по MIDI. Чтобы настроить свои назначения, выберите здесь его вход."));
+            ui.weak(t(
+                "Select the MIDI input for your controller.",
+                "Выбери MIDI-вход контроллера.",
+            ));
             return;
         };
         let device = crate::input::stable(port);

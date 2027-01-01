@@ -481,7 +481,7 @@ fn default_action(
     None
 }
 
-fn media_key(label: &str) {
+pub fn media_key(label: &str) {
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
     let code = match label {
         "PLAY" => VK_MEDIA_PLAY_PAUSE,

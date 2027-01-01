@@ -30,13 +30,21 @@ struct filter {
     unsigned (*reduction)(void);
     unsigned (*rate)(void);
     float (*input_peak)(void);
+    size_t (*soundpad)(const float *, size_t);
+    void (*clear_soundpad)(void);
     uint32_t id;
+    uint32_t eq_out;
+    struct { uint32_t link, port; } links[16];
     bool stopped, running;
 };
 
 static void node_info(void *data, const struct pw_node_info *info) {
     struct filter *f = data;
-    if (info->change_mask & PW_NODE_CHANGE_MASK_STATE) f->state = info->state;
+    if (info->change_mask & PW_NODE_CHANGE_MASK_STATE) {
+        if (f->state == PW_NODE_STATE_RUNNING && info->state != PW_NODE_STATE_RUNNING &&
+            f->clear_soundpad) f->clear_soundpad();
+        f->state = info->state;
+    }
 }
 
 static const struct pw_node_events node_events = {
@@ -47,9 +55,24 @@ static void found(void *data, uint32_t id, uint32_t permissions, const char *typ
                   uint32_t version, const struct spa_dict *props) {
     (void)permissions;
     struct filter *f = data;
-    if (f->node || !props || strcmp(type, PW_TYPE_INTERFACE_Node)) return;
+    if (!props) return;
+    if (f->eq_out && !strcmp(type, PW_TYPE_INTERFACE_Link)) {
+        const char *node = spa_dict_lookup(props, PW_KEY_LINK_OUTPUT_NODE);
+        const char *port = spa_dict_lookup(props, PW_KEY_LINK_OUTPUT_PORT);
+        if (!node || !port || strtoul(node, NULL, 10) != f->eq_out) return;
+        for (size_t i = 0; i < SPA_N_ELEMENTS(f->links); ++i) {
+            if (f->links[i].link) continue;
+            f->links[i].link = id;
+            f->links[i].port = strtoul(port, NULL, 10);
+            break;
+        }
+        return;
+    }
+    if (strcmp(type, PW_TYPE_INTERFACE_Node)) return;
     const char *name = spa_dict_lookup(props, PW_KEY_NODE_NAME);
-    if (!name || strcmp(name, f->name)) return;
+    if (name && !strcmp(f->name, "faderq.eq") && !strcmp(name, "faderq.eq.out"))
+        f->eq_out = id;
+    if (f->node || !name || strcmp(name, f->name)) return;
     f->id = id;
     f->node = pw_registry_bind(f->registry, id, type, SPA_MIN(version, (uint32_t)PW_VERSION_NODE), 0);
     if (f->node) pw_node_add_listener(f->node, &f->node_listener, &node_events, f);
@@ -59,6 +82,28 @@ static void found(void *data, uint32_t id, uint32_t permissions, const char *typ
 static void removed(void *data, uint32_t id) {
     struct filter *f = data;
     if (f->node && id == f->id) f->stopped = true;
+    if (!f->eq_out) return;
+    if (id == f->eq_out) {
+        f->eq_out = 0;
+        memset(f->links, 0, sizeof(f->links));
+    }
+    for (size_t i = 0; i < SPA_N_ELEMENTS(f->links); ++i)
+        if (f->links[i].link == id) f->links[i].link = 0;
+}
+
+// Count distinct output ports. Fan-out from one side is still mono.
+unsigned msd_eq_channels(struct filter *f) {
+    unsigned count = 0;
+    uint32_t first = 0;
+    pw_thread_loop_lock(f->loop);
+    for (size_t i = 0; i < SPA_N_ELEMENTS(f->links); ++i) {
+        if (!f->links[i].link) continue;
+        if (count && first != f->links[i].port) { count = 2; break; }
+        first = f->links[i].port;
+        count = 1;
+    }
+    pw_thread_loop_unlock(f->loop);
+    return count;
 }
 
 static void failed(void *data, uint32_t id, int seq, int res, const char *msg) {
@@ -153,6 +198,9 @@ struct filter *msd_open(const char *args, const char *name, const char *path, si
     f->reduction = dlsym(f->module, "msd_reduction");
     f->rate = dlsym(f->module, "msd_sample_rate");
     f->input_peak = dlsym(f->module, "msd_input_peak");
+    f->soundpad = dlsym(f->module, "msd_soundpad");
+    f->clear_soundpad = dlsym(f->module, "msd_clear_soundpad");
+    if (!f->soundpad || !f->clear_soundpad) goto fail;
     if (!f->input_peak || !f->return_dry || !f->reduction || !f->rate) goto fail;
     const char *const *(*configure)(size_t, size_t *) = dlsym(f->module, "msd_configure");
     if (!configure) goto fail;
@@ -206,6 +254,15 @@ int msd_update(struct filter *f, const float *values, size_t count) {
     }
     pw_thread_loop_unlock(f->loop);
     return result;
+}
+
+size_t msd_filter_soundpad(struct filter *f, const float *pcm, size_t frames) {
+    // Serialize the producer with node state transitions, never with the DSP.
+    pw_thread_loop_lock(f->loop);
+    size_t accepted = !f->stopped && f->state == PW_NODE_STATE_RUNNING
+        ? f->soundpad(pcm, frames) : 0;
+    pw_thread_loop_unlock(f->loop);
+    return accepted;
 }
 
 float msd_filter_input_peak(struct filter *f) {

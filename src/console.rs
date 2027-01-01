@@ -43,6 +43,46 @@ pub fn input_picker(
     }
     Ok(())
 }
+pub(crate) fn auto_level_button(ui: &mut Ui, rect: Rect, s: f32, enabled: &mut bool) {
+    if button(ui, rect, tr("Auto level", "Автоуровень"), *enabled, s)
+        .on_hover_text(tr(
+            "Automatically boost quiet speech",
+            "Автоматически усиливать тихую речь",
+        ))
+        .clicked()
+    {
+        *enabled = !*enabled;
+    }
+}
+
+fn mic_controls(ui: &mut Ui, row: Rect, s: f32, fx: &mut eq::Fx) {
+    let toggle = Rect::from_min_size(row.min, vec2(132., 33.) * s);
+    auto_level_button(ui, toggle, s, &mut fx.auto_level);
+    let mut controls = ui.new_child(
+        UiBuilder::new()
+            .id_salt("mic-controls")
+            .max_rect(Rect::from_min_max(
+                toggle.right_top() + vec2(18., 0.) * s,
+                row.max,
+            ))
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    controls.spacing_mut().slider_width = (controls.available_width() * 0.26).min(245. * s);
+    controls.label(tr("Gain", "Усиление"));
+    controls.add(
+        Slider::new(&mut fx.mic_gain, 100.0..=400.)
+            .integer()
+            .suffix(" %"),
+    );
+    controls.add_space(16. * s);
+    controls.label(tr("De-click", "Подавление щелчков"));
+    controls.add(
+        Slider::new(&mut fx.declick, 0.0..=100.)
+            .integer()
+            .suffix(" %"),
+    );
+}
+
 pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
     let pal = crate::theme::palette(ui.ctx());
     let (r, _) = ui.allocate_exact_size(
@@ -275,9 +315,13 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
             }
         }
     }
+    if mic {
+        let row = Rect::from_min_size(r.min + vec2(0., 43.) * s, vec2(r.width(), 33. * s));
+        mic_controls(ui, row, s, &mut eq.settings.fx);
+    }
     let bank_height = (r.height() * 0.32).clamp(170. * s, 220. * s);
     let graph_r = Rect::from_min_max(
-        pos2(r.left(), r.top() + 49. * s),
+        pos2(r.left(), r.top() + if mic { 92. } else { 49. } * s),
         pos2(r.right(), r.bottom() - bank_height - 14. * s),
     );
     crate::curve::bank(
@@ -390,11 +434,39 @@ pub(crate) struct StripScroll {
     offset: f32,
     selected: Option<usize>,
     reveal: Option<usize>,
+    mixer_bank: Option<usize>,
+    bank_scroll: Option<(f32, f32)>,
 }
 
 impl StripScroll {
     pub fn reveal(&mut self, i: usize) {
         self.reveal = Some(i);
+    }
+
+    fn follow_bank(&mut self, ctx: &Context, first: usize, count: usize, selected: Option<usize>) {
+        let id = Id::new("mix-bank-scroll");
+        let previous = self.mixer_bank.replace(first);
+        if previous != Some(first) {
+            let limit = count.saturating_sub(crate::mixer::DEFAULT_CHANNELS);
+            let target = first.min(limit) as f32;
+            self.selected = selected;
+            if previous.is_none() {
+                self.offset = target;
+            }
+            crate::theme::transition(ctx, id, self.offset, 0.);
+            self.bank_scroll = Some((self.offset, target));
+        }
+        // A wheel, scrollbar or strip drag takes over from the animation.
+        if let Some((shown, target)) = self.bank_scroll.take()
+            && self.offset == shown
+            && self.reveal.is_none()
+            && self.selected == selected
+        {
+            self.offset = crate::theme::transition(ctx, id, target, 0.38);
+            if self.offset != target {
+                self.bank_scroll = Some((self.offset, target));
+            }
+        }
     }
 
     pub fn layout(
@@ -489,6 +561,88 @@ pub(crate) fn drag_header(response: &Response, bank: Id, slot: usize, label: &st
     }
 }
 impl StripLayout {
+    // Pickup indicators use the new destinations immediately. Only the outline glides.
+    fn mixer_faders(
+        &self,
+        ui: &Ui,
+        app: &App,
+        first: usize,
+        width: usize,
+        s: f32,
+    ) -> Vec<Option<usize>> {
+        let shown =
+            crate::theme::transition(ui.ctx(), Id::new("mix-bank-outline"), first as f32, 0.26);
+        let mut hardware = vec![None; self.count + 1];
+        let mut spans = Vec::new();
+        let mut master = false;
+        let learn = &app.transport.midi;
+        let port = match &app.source {
+            Source::Device(Some(live)) => Some(live.name.as_str()),
+            _ => None,
+        };
+        for (i, &(key, _)) in app.profile.controls.iter().enumerate() {
+            if port.is_some_and(|name| learn.has_mapping(name, key)) {
+                continue;
+            }
+            if app.profile.extra.master == Some(i) {
+                hardware[self.count] = Some(i);
+                master = true;
+            } else if i < width {
+                if first + i < self.count {
+                    hardware[first + i] = Some(i);
+                }
+                spans.push(shown + i as f32);
+            }
+        }
+        let Some(port) = port else { return hardware };
+        // Learned targets are absolute, even when their keys replace factory faders.
+        for (key, slot) in learn.learned_faders(port) {
+            let target = match slot {
+                Some(i) if i < self.count => {
+                    spans.push(i as f32);
+                    i
+                }
+                Some(_) => continue,
+                None => {
+                    master = true;
+                    self.count
+                }
+            };
+            if let Some(index) = app.profile.controls.iter().position(|(k, _)| *k == key) {
+                hardware[target] = Some(index);
+            }
+        }
+        let accent = crate::theme::palette(ui.ctx()).accent;
+        let painter = ui.painter().with_clip_rect(self.viewport);
+        let mut row = self.viewport;
+        if self.overflow() {
+            row.max.y -= 14. * s;
+        }
+        // Merge overlapping and adjacent strips, including fractional positions in flight.
+        spans.sort_unstable_by(f32::total_cmp);
+        let mut starts = spans.into_iter().peekable();
+        while let Some(start) = starts.next() {
+            let mut end = start + 1.;
+            while let Some(next) = starts.next_if(|&x| x <= end + 0.0001) {
+                end = next + 1.;
+            }
+            let end = end.min(self.count as f32);
+            if (end - start) * self.width > 6. * s {
+                let x = |slot| row.left() + (slot - self.offset) * self.width;
+                let rect = row.with_min_x(x(start)).with_max_x(x(end));
+                crate::theme::strip_outline(&painter, rect, s, accent);
+            }
+        }
+        if master {
+            let rect = Rect::from_min_size(
+                self.viewport.right_top(),
+                vec2(self.width, self.viewport.height()),
+            );
+            crate::theme::strip_outline(ui.painter(), rect, s, accent);
+        }
+        hardware
+    }
+
     pub(crate) fn outline(&self, ui: &Ui, app: &App, count: usize, s: f32) {
         let Source::Device(Some(live)) = &app.source else {
             return;
@@ -612,7 +766,7 @@ impl StripLayout {
     }
 }
 
-fn channel_toolbar(ui: &mut Ui, m: &mut crate::mixer::Mixer, origin: Pos2, s: f32) {
+fn channel_toolbar(ui: &mut Ui, app: &mut App, origin: Pos2, s: f32) -> (usize, usize) {
     use crate::mixer::MAX_CHANNELS;
     let pal = crate::theme::palette(ui.ctx());
     let at = |x| origin + vec2(x * s, 0.);
@@ -648,6 +802,7 @@ fn channel_toolbar(ui: &mut Ui, m: &mut crate::mixer::Mixer, origin: Pos2, s: f3
         let hit = hit.on_hover_text(hint);
         enabled && hit.on_hover_cursor(CursorIcon::PointingHand).clicked()
     };
+    let m = &mut app.mix;
     let n = m.channel_count();
     let remove_hint = if n == 1 {
         tr("Keep at least one channel", "Нужен хотя бы один канал").to_owned()
@@ -658,14 +813,15 @@ fn channel_toolbar(ui: &mut Ui, m: &mut crate::mixer::Mixer, origin: Pos2, s: f3
     } else {
         format!("Unpin channel {n} before removing it")
     };
-    if control(
+    let removed = control(
         ui,
         0.,
         "channel-remove",
         "−",
         &remove_hint,
         m.can_remove_channel(),
-    ) {
+    );
+    if removed {
         m.remove_channel();
     }
     if control(
@@ -699,6 +855,52 @@ fn channel_toolbar(ui: &mut Ui, m: &mut crate::mixer::Mixer, origin: Pos2, s: f3
         14. * s,
         pal.fg,
     );
+    let width = app.bank_width();
+    let last = app.last_fader_page();
+    let page = app.fader_page();
+    if removed {
+        // Persist the clamped page so adding a channel cannot revive a deleted bank.
+        app.set_fader_page(page.min(last));
+    }
+    if last == 0 {
+        return (0, width);
+    }
+    if control(
+        ui,
+        224.,
+        "bank-prev",
+        "←",
+        tr("Previous MIDI bank", "Предыдущий банк MIDI"),
+        page > 0,
+    ) {
+        app.set_fader_page(page - 1);
+    }
+    if control(
+        ui,
+        412.,
+        "bank-next",
+        "→",
+        tr("Next MIDI bank", "Следующий банк MIDI"),
+        page < last,
+    ) {
+        app.set_fader_page(page + 1);
+    }
+    let page = app.fader_page();
+    let first = page * width;
+    let end = if first >= n {
+        first + width
+    } else {
+        (first + width).min(n)
+    };
+    text(
+        ui.painter(),
+        at(318.),
+        Align2::CENTER_CENTER,
+        format!("MIDI  {}–{end}  ·  {}/{}", first + 1, page + 1, last + 1),
+        14. * s,
+        pal.accent,
+    );
+    (first, width)
 }
 
 fn level_label(level: f32) -> String {
@@ -757,10 +959,9 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
     );
     let p = ui.painter().clone();
     let bank = ui.id().with("mix-drag");
-    let m = &mut app.mix;
     // Use the free space between the Mixer heading and Sort auto in the title row.
-    channel_toolbar(ui, m, r.min + vec2(124., -25.) * s, s);
-    let n = m.channel_count();
+    let (first, width) = channel_toolbar(ui, app, r.min + vec2(124., -25.) * s, s);
+    let n = app.mix.channel_count();
     let mut assign = None;
     let mut route = None;
     let scope = Rect::from_min_size(r.min, vec2(r.width(), 62. * s));
@@ -796,14 +997,16 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
         crate::curve::spectrum(&p.with_clip_rect(scope), scope, s, levels);
     }
     r.min.y += 92. * s;
+    let m = &mut app.mix;
     let selected = m.selected_pan();
+    m.scroll.follow_bank(ui.ctx(), first, n, selected);
     let layout = m
         .scroll
         .layout(ui, Id::new("mix-scroll"), r, n, selected, s);
     let step = layout.width;
     // Keep room for the readouts, reset buttons and scale inside each strip.
     let s = s.min(step / 116.).min(r.height() / 460.);
-    layout.outline(ui, app, n, s);
+    let hardware = layout.mixer_faders(ui, app, first, width, s);
     // Keep the content inset stable across MIDI reconnects.
     let r = r.shrink2(vec2(0., 9. * s));
     let m = &mut app.mix;
@@ -811,12 +1014,7 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
         ui.set_clip_rect(clip);
         let p = ui.painter().clone();
         let master = i == n;
-        let hardware = if master {
-            app.profile.extra.master
-        } else {
-            (app.profile.extra.master != Some(i)).then_some(i)
-        };
-        let position = hardware
+        let position = hardware[i]
             .and_then(|index| app.state.values.get(index))
             .copied()
             .and_then(eq::position);

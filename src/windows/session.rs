@@ -24,6 +24,7 @@ pub struct Preferences {
     pub midi: bool,
     pub app_strips: usize,
     pub locks: Locks,
+    pub shortcuts: std::collections::BTreeMap<String, u16>,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -36,6 +37,7 @@ impl Default for Preferences {
             midi: true,
             app_strips: DEFAULT_STRIPS,
             locks: Locks::new(),
+            shortcuts: Default::default(),
         }
     }
 }

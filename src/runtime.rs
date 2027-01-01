@@ -24,6 +24,83 @@ use winit::{
     window::WindowId,
 };
 
+// Keep the event loop, audio drivers and MIDI callbacks in a replaceable
+// process. The supervisor owns no devices, database handles or session locks.
+pub fn supervise(no_midi: bool) -> io::Result<()> {
+    use signal_hook::consts::{SIGCHLD, SIGHUP, SIGINT, SIGTERM};
+    use std::{os::unix::process::ExitStatusExt, process::Command};
+
+    let exe = std::env::current_exe()?;
+    let mut signals = signal_hook::iterator::Signals::new([SIGCHLD, SIGTERM, SIGINT, SIGHUP])?;
+    let mut failures = 0;
+    let mut stopping = false;
+    loop {
+        let mut cmd = Command::new(&exe);
+        cmd.env("FADERQ_ENGINE", "1");
+        if failures == 0 {
+            cmd.args(std::env::args_os().skip(1));
+        } else {
+            cmd.arg("--background").env("FADERQ_RECOVERED", "1");
+            if no_midi {
+                cmd.arg("--no-midi");
+            }
+        }
+        let started = Instant::now();
+        let mut child = cmd.spawn()?;
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if signals.wait().any(|sig| sig != SIGCHLD) {
+                stopping = true;
+                // Only signal our own child. Never quit another session on a launch race.
+                // SAFETY: this child has not been reaped, so its PID cannot be reused.
+                unsafe {
+                    kill(child.id() as i32, SIGTERM);
+                }
+            }
+        };
+        if stopping
+            || status.success()
+            || matches!(status.signal(), Some(SIGTERM | SIGINT | SIGHUP))
+        {
+            return Ok(());
+        }
+        let uptime = started.elapsed();
+        if uptime >= Duration::from_secs(60) {
+            failures = 0;
+        }
+        // A bad installation, a busy profile or missing display cannot be
+        // repaired by continuously retrying startup.
+        if failures >= 3 || (status.code() == Some(1) && uptime < Duration::from_secs(3)) {
+            return Err(io::Error::other(format!("FaderQ stopped ({status})")));
+        }
+        failures += 1;
+        eprintln!("FaderQ stopped ({status}), recovery attempt {failures}");
+        let dir = root()?.join("FaderQ");
+        if session_busy(&dir)? || !dir.join("sound.db").is_file() {
+            return Ok(());
+        }
+        // Honour Quit even in the short interval between two engine processes.
+        let retry = Control::bind(dir.join("recovery.sock"))?;
+        let deadline = Instant::now() + Duration::from_millis(500 << (failures - 1));
+        while Instant::now() < deadline {
+            if signals.pending().any(|sig| sig != SIGCHLD) || retry.socket.recv(&mut [0; 8]).is_ok()
+            {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if session_busy(&dir)? || !dir.join("sound.db").is_file() {
+            return Ok(());
+        }
+    }
+}
+
+unsafe extern "C" {
+    fn kill(pid: i32, signal: i32) -> i32;
+}
+
 pub fn root() -> io::Result<PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -72,6 +149,9 @@ fn send_to(dir: &Path, command: &str) -> io::Result<bool> {
 }
 pub fn quit() -> io::Result<()> {
     let dir = root()?.join("FaderQ");
+    let recovery = UnixDatagram::unbound()?;
+    recovery.set_nonblocking(true)?;
+    let _ = recovery.send_to(b"quit", dir.join("recovery.sock"));
     if !send_to(&dir, "quit")? {
         return Ok(());
     }
@@ -143,10 +223,12 @@ pub fn purge(root: &Path) -> io::Result<()> {
         })?;
         lock.try_lock()
             .map_err(|_| io::Error::other("Quit FaderQ before removing profiles"))?;
-        let socket = dir.join("control.sock");
-        if fs::symlink_metadata(&socket).is_ok_and(|m| m.file_type().is_socket()) {
-            fs::remove_file(socket)?;
+        for socket in [dir.join("control.sock"), dir.join("recovery.sock")] {
+            if fs::symlink_metadata(&socket).is_ok_and(|m| m.file_type().is_socket()) {
+                fs::remove_file(socket)?;
+            }
         }
+        crate::clip_library::purge(&dir)?;
         for file in [
             "sound.db",
             "sound.db-shm",
@@ -180,6 +262,7 @@ pub fn clear_profiles() -> io::Result<()> {
     purge(&root()?)
 }
 pub struct Engine {
+    shortcuts: crate::keyboard::Global,
     bridge: Option<crate::jack::Bridge>,
     control: Option<Control>,
     pub app: App,
@@ -206,6 +289,7 @@ impl Engine {
             None
         };
         Ok(Self {
+            shortcuts: Default::default(),
             bridge: control.is_some().then(crate::jack::Bridge::start),
             app,
             control,
@@ -221,8 +305,8 @@ impl Engine {
         }
         self.app.session.quit |= self.stop.load(Ordering::Relaxed);
         let Some(control) = &self.control else { return };
-        let mut bytes = [0; 32];
-        let mut show = false;
+        let mut bytes = [0; 128];
+        let mut show = self.shortcuts.poll(&mut self.app);
         // Bound each batch so a burst of launcher requests cannot starve MIDI.
         for _ in 0..32 {
             if self.app.session.quit {
@@ -235,6 +319,18 @@ impl Engine {
                 b"quit" => {
                     self.app.session.quit = true;
                     return;
+                }
+                data if data.starts_with(b"action:") => {
+                    let Ok(id) = std::str::from_utf8(&data[7..]) else {
+                        continue;
+                    };
+                    if !crate::keyboard::valid_id(id) {
+                        continue;
+                    }
+                    crate::key_actions::run(&mut self.app, id);
+                    if !id.starts_with("view.") {
+                        continue;
+                    }
                 }
                 b"show" => (),
                 b"eq" => self.app.switch(Mode::Eq),
@@ -270,7 +366,11 @@ impl Engine {
             }
             self.app.tick(ctx);
             self.app.sync_audio(ctx);
-            Duration::from_millis(20)
+            Duration::from_millis(if self.app.session.soundpad.running() {
+                10
+            } else {
+                20
+            })
         } else {
             // The focused window drives the mixer in App::draw.
             Duration::from_millis(50)
@@ -283,6 +383,9 @@ impl Engine {
             return;
         }
         self.app.session.preview.stop();
+        self.app.session.soundpad.cancel_learn();
+        self.app.transport.pads.cancel();
+        self.app.transport.midi.cancel();
         self.app.session.settings_open = false;
         self.app.session.meters = Default::default();
         self.app.session.analyzer = Default::default();
@@ -297,6 +400,7 @@ impl Drop for Engine {
         // Stop accepting launches while restoring routes, still under session.lock.
         self.control.take();
         self.bridge.take();
+        let _ = self.app.session.soundpad.save();
         self.app.save_session(true);
         self.app.session.preview.finish();
         self.app.session.matrix.stop();

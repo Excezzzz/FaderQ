@@ -43,6 +43,9 @@ impl Band {
 #[serde(default)]
 pub struct Fx {
     pub denoise: f32,
+    pub auto_level: bool,
+    pub declick: f32,
+    pub mic_gain: f32,
     pub highpass: f32,
     pub lowpass: f32,
     pub reverb: f32,
@@ -70,6 +73,9 @@ impl Default for Fx {
     fn default() -> Self {
         Self {
             denoise: 0.,
+            auto_level: false,
+            declick: 0.,
+            mic_gain: 100.,
             highpass: 0.,
             lowpass: 20000.,
             reverb: 0.,

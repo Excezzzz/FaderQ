@@ -11,6 +11,8 @@ pub struct Live {
     pub aux: Aux,
     #[cfg(target_os = "linux")]
     pub feedback: Option<crate::zoom::Feedback>,
+    #[cfg(target_os = "linux")]
+    subscriptions: Option<alsa::Seq>,
     port: MidiInputPort,
     probe: MidiInput,
     _connection: MidiInputConnection<()>,
@@ -184,6 +186,10 @@ impl Live {
                 aux: Aux::default(),
                 #[cfg(target_os = "linux")]
                 feedback: crate::zoom::Feedback::enabled(profile.port),
+                #[cfg(target_os = "linux")]
+                subscriptions: alsa::Seq::open(None, None, true).ok().inspect(|seq| {
+                    let _ = seq.set_client_name(c"FaderQ connections");
+                }),
                 name,
                 port,
                 probe,
@@ -195,8 +201,39 @@ impl Live {
     }
 
     pub fn present(&self) -> bool {
-        self.probe
+        if !self
+            .probe
             .port_name(&self.port)
             .is_ok_and(|name| name == self.name)
+        {
+            return false;
+        }
+        // A fast USB reset can reuse both the address and the label, but ALSA
+        // removes subscriptions when the old port disappears.
+        #[cfg(target_os = "linux")]
+        if let Some(seq) = &self.subscriptions
+            && let Ok(port) = self.port.id().parse::<alsa::seq::Addr>()
+        {
+            use alsa::seq::{PortSubscribeIter, QuerySubsType};
+            let named = |addr, name| {
+                seq.get_any_port_info(addr)
+                    .is_ok_and(|info| info.get_name().is_ok_and(|n| n == name))
+            };
+            if !PortSubscribeIter::new(seq, port, QuerySubsType::READ)
+                .any(|link| named(link.get_dest(), "FaderQ monitor"))
+            {
+                return false;
+            }
+            if self
+                .feedback
+                .as_ref()
+                .is_some_and(crate::zoom::Feedback::connected)
+                && !PortSubscribeIter::new(seq, port, QuerySubsType::WRITE)
+                    .any(|link| named(link.get_sender(), "FaderQ feedback"))
+            {
+                return false;
+            }
+        }
+        true
     }
 }

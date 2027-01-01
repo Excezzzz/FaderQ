@@ -10,6 +10,37 @@ pub struct Layout {
     pub transport: Vec<(Key, &'static str)>,
 }
 
+#[cfg(target_os = "linux")]
+impl Profile {
+    pub fn soundpad_buttons(
+        &self,
+        custom: bool,
+        bank: usize,
+    ) -> impl Iterator<Item = (usize, Key)> + '_ {
+        let panel = self.panel.as_ref();
+        let pads = custom && panel.is_some();
+        let tracks = panel.filter(|_| !pads).into_iter().flat_map(|panel| {
+            panel
+                .status
+                .iter()
+                .enumerate()
+                .flat_map(|(i, row)| row.iter().map(move |&note| (i, Key::Note(0, note))))
+        });
+        let mutes = self
+            .extra
+            .mutes
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(move |(_, key)| panel.is_none() && !matches!(key, Key::Bend(_)));
+        crate::zoom::soundpad_buttons(bank)
+            .filter(move |_| pads)
+            .chain(tracks)
+            .chain(mutes)
+            .filter(|(i, _)| *i < crate::soundpad::SLOTS)
+    }
+}
+
 fn controls(keys: impl Iterator<Item = Key>, master: Option<Key>) -> Vec<(Key, String)> {
     let mut controls: Vec<_> = keys
         .enumerate()

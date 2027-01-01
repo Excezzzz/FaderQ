@@ -77,7 +77,7 @@ mod feedback {
     use midir::{MidiOutput, MidiOutputConnection};
     use std::time::{Duration, Instant};
 
-    fn pad(note: u8) -> Option<usize> {
+    pub fn pad(note: u8) -> Option<usize> {
         match note {
             36..=43 => Some(usize::from(note - 36)),
             45..=100 => Some(usize::from(note - 37)),
@@ -102,17 +102,18 @@ mod feedback {
         }
     }
 
-    fn led_packet(mix: &crate::mixer::Mixer, i: usize) -> [u8; 3] {
+    fn page_led(mix: &crate::mixer::Mixer, i: usize, offset: usize) -> [u8; 3] {
+        let idx = offset + i;
         let master = mix.channel_count();
         if i == 8 {
             message(i, mix.strips[master].muted)
-        } else if i >= master
-            || (mix.strips[i].ids.is_empty() && !mix.is_auto(i) && !mix.strips[i].muted)
-            || mix.strips[i].key.is_empty()
+        } else if idx >= master
+            || (mix.strips[idx].ids.is_empty() && !mix.is_auto(idx) && !mix.strips[idx].muted)
+            || mix.strips[idx].key.is_empty()
         {
             [0x80, 16 + i as u8, 64]
         } else {
-            message(i, mix.strips[i].muted)
+            message(i, mix.strips[idx].muted)
         }
     }
 
@@ -168,6 +169,7 @@ mod feedback {
 
     #[derive(Default)]
     struct Surface {
+        sound_keys: [bool; crate::soundpad::SLOTS],
         leds: [Option<[u8; 3]>; 9],
         names: [Option<[u8; 10]>; 9],
         pads: [Option<bool>; 8],
@@ -179,14 +181,16 @@ mod feedback {
             &mut self,
             protocol: Protocol,
             mix: &crate::mixer::Mixer,
-            bank: usize,
+            bank: Option<usize>,
             focus: u8,
+            bindings: Option<(&crate::soundpad::Board, &crate::transport::Bindings, usize)>,
             mut send: impl FnMut([u8; 3]) -> Result<(), ()>,
         ) -> Result<(), ()> {
             let custom = protocol == Protocol::R8;
-            if custom && self.bank != Some(bank) {
-                send([0xbf, 81, bank as u8])?;
-                self.bank = Some(bank);
+            let offset = bindings.map_or(0, |(_, _, o)| o);
+            // The R8 restores its bank from SD. Never override it on connection.
+            if custom && self.bank != bank {
+                self.bank = bank;
                 self.pads.fill(None);
                 self.names.fill(None);
             }
@@ -202,10 +206,26 @@ mod feedback {
                         .get(idx)
                         .filter(|c| idx < mix.channel_count() && !c.key.is_empty())
                 };
+                let sound = bindings
+                    .filter(|_| self.sound_keys[i])
+                    .map(|(board, _, _)| {
+                        let slot = board.page() * crate::soundpad::SLOTS + i;
+                        if board.assigned(slot) {
+                            (board.name(slot), board.active(slot))
+                        } else {
+                            ("", false)
+                        }
+                    });
                 let packet = if custom {
-                    led_packet(mix, i)
+                    page_led(mix, i, offset)
                 } else {
-                    protocol.mute(i as u8, channel(i).is_some_and(|c| c.muted))
+                    protocol.mute(
+                        i as u8,
+                        sound.map_or_else(
+                            || channel(i + offset).is_some_and(|c| c.muted),
+                            |(_, on)| on,
+                        ),
+                    )
                 };
                 if self.leds[i] != Some(packet) {
                     send(packet)?;
@@ -214,19 +234,44 @@ mod feedback {
                 if !custom {
                     continue;
                 }
-                let ch = channel(bank * 8 + i);
-                if i < 8 {
-                    let on = ch.is_some_and(|c| c.muted);
-                    if self.pads[i] != Some(on) {
-                        send([0xbf, 83 + i as u8, if on { 127 } else { 0 }])?;
-                        self.pads[i] = Some(on);
+                let Some(bank) = bank else { continue };
+                let index = bank * 8 + i;
+                let strip =
+                    |idx| channel(idx).map_or(("", false), |c| (c.display_label(), c.muted));
+                let (text, on) = if i == 8 {
+                    ("Master", false)
+                } else if let Some(value) = sound {
+                    value
+                } else if let Some((board, bindings, _)) = bindings {
+                    use crate::pads::Action;
+                    let action = if bindings.banks.pads == crate::banks::Layout::Custom {
+                        bindings.pads.r8(index)
+                    } else {
+                        None
+                    };
+                    if action.is_none()
+                        && bindings.banks.pads == crate::banks::Layout::Custom
+                        && let Some(value) = board.feedback(index)
+                    {
+                        value
+                    } else {
+                        match action.unwrap_or_else(|| bindings.banks.pad(i, board.page())) {
+                            Action::Mute(target) => strip(target),
+                            Action::Master => ("Master", mix.strips[mix.channel_count()].muted),
+                            Action::Soundpad(target) if board.assigned(target) => {
+                                (board.name(target), board.active(target))
+                            }
+                            Action::Soundpad(_) => ("", false),
+                            media => (media.media(), false),
+                        }
                     }
-                }
-                let text = if i == 8 {
-                    "Master"
                 } else {
-                    ch.map_or("", |c| c.display_label())
+                    strip(index)
                 };
+                if i < 8 && self.pads[i] != Some(on) {
+                    send([0xbf, 83 + i as u8, if on { 127 } else { 0 }])?;
+                    self.pads[i] = Some(on);
+                }
                 let bytes = display_name(text);
                 if self.names[i] != Some(bytes) {
                     send([0xbf, 82, i as u8])?;
@@ -254,7 +299,8 @@ mod feedback {
         retry: Option<Instant>,
         sent: Surface,
         focus: u8,
-        bank: usize,
+        bank: Option<usize>,
+        linked_page: Option<usize>,
         pan: Option<String>,
     }
     impl Feedback {
@@ -274,12 +320,34 @@ mod feedback {
                 retry: None,
                 sent: Surface::default(),
                 focus: 0,
-                bank: 0,
+                bank: None,
+                linked_page: None,
                 pan: None,
             })
         }
+        pub fn connected(&self) -> bool {
+            self.output.is_some()
+        }
         pub fn custom(&self) -> bool {
             self.protocol == Protocol::R8
+        }
+        pub fn bank(&self) -> Option<usize> {
+            self.bank
+        }
+
+        pub fn page_report(&mut self, data: &[u8]) -> Option<usize> {
+            if self.custom()
+                && let [0xbf, 81, page @ 0..=7] = data
+            {
+                let page = usize::from(*page);
+                self.linked_page = Some(page);
+                self.bank = Some(page);
+                self.sent.pads.fill(None);
+                self.sent.leds.fill(None);
+                self.sent.names.fill(None);
+                return Some(page);
+            }
+            None
         }
         pub fn observe(&mut self, data: &[u8]) {
             if !self.custom() {
@@ -289,9 +357,7 @@ mod feedback {
                 [status @ 0xe0..=0xe8, _, _] => self.focus = *status - 0xe0,
                 [0x99, note, 1..=127] if pad(*note).is_some() => {
                     let n = pad(*note).unwrap();
-                    if self.bank != n / 8 {
-                        self.bank = n / 8;
-                    }
+                    self.bank = Some(n / 8);
                     self.focus = (n % 8) as u8;
                 }
                 [0x9f, 60, 1..=127] => self.focus = 8,
@@ -310,7 +376,15 @@ mod feedback {
             }
             output.connect(&port, "FaderQ feedback").ok()
         }
-        pub fn sync(&mut self, name: &str, mix: &crate::mixer::Mixer) {
+        pub fn sync(
+            &mut self,
+            name: &str,
+            mix: &crate::mixer::Mixer,
+            board: &crate::soundpad::Board,
+            bindings: &crate::transport::Bindings,
+            offset: usize,
+            sound_keys: [bool; crate::soundpad::SLOTS],
+        ) {
             if self.output.is_none() {
                 if self.retry.is_some_and(|t| Instant::now() < t) {
                     return;
@@ -318,27 +392,84 @@ mod feedback {
                 self.retry = Some(Instant::now() + Duration::from_secs(2));
                 self.output = Self::connect(name);
                 self.sent = Surface::default();
+                if self.custom()
+                    && let Some(out) = &mut self.output
+                {
+                    self.linked_page = None;
+                    if out.send(&[0xbf, 81, 127]).is_err() {
+                        self.output = None;
+                        return;
+                    }
+                }
             }
             let Some(out) = &mut self.output else { return };
+            let page = if sound_keys.contains(&true)
+                || bindings.banks.pads == crate::banks::Layout::Sounds
+            {
+                board.page()
+            } else if bindings.banks.pads == crate::banks::Layout::Custom {
+                self.bank.unwrap_or(offset / 8)
+            } else {
+                offset / 8
+            };
+            if self.linked_page.is_some_and(|old| old != page) {
+                if out.send(&[0xbf, 81, page as u8]).is_err() {
+                    self.output = None;
+                    return;
+                }
+                self.linked_page = Some(page);
+                self.bank = Some(page);
+            }
             if self.pan != mix.pan_target {
                 self.pan.clone_from(&mix.pan_target);
                 self.focus = self
                     .pan
                     .as_ref()
-                    .and_then(|key| mix.strips.iter().take(8).position(|c| &c.key == key))
+                    .and_then(|key| {
+                        mix.strips
+                            .iter()
+                            .skip(offset)
+                            .take(8)
+                            .position(|c| &c.key == key)
+                    })
                     .unwrap_or(8) as u8;
             }
+            self.sent.sound_keys = sound_keys;
             if self
                 .sent
-                .update(self.protocol, mix, self.bank, self.focus, |p| {
-                    out.send(&p).map_err(|_| ())
-                })
+                .update(
+                    self.protocol,
+                    mix,
+                    self.bank.or_else(|| {
+                        (bindings.banks.pads != crate::banks::Layout::Custom).then_some(0)
+                    }),
+                    self.focus,
+                    Some((board, bindings, offset)),
+                    |p| out.send(&p).map_err(|_| ()),
+                )
                 .is_err()
             {
                 self.output = None;
+                self.bank = None;
             }
         }
     }
 }
 #[cfg(target_os = "linux")]
-pub use feedback::{Feedback, mute_target};
+pub use feedback::{Feedback, mute_target, pad};
+
+#[cfg(target_os = "linux")]
+pub const REPEAT: Key = Key::Note(9, 44);
+#[cfg(target_os = "linux")]
+pub const MASTER: Key = Key::Note(15, 60);
+#[cfg(target_os = "linux")]
+pub fn pad_key(i: usize) -> Key {
+    Key::Note(9, i as u8 + if i < 8 { 36 } else { 37 })
+}
+
+#[cfg(target_os = "linux")]
+pub fn soundpad_buttons(bank: usize) -> impl Iterator<Item = (usize, Key)> {
+    (0..8)
+        .map(move |i| (i, pad_key(bank * 8 + i)))
+        .chain([(8, REPEAT)])
+}

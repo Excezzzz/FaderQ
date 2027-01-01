@@ -29,7 +29,9 @@ unsafe extern "C" {
         bands: usize,
     ) -> *mut c_void;
     fn msd_gain_reduction(filter: *mut c_void) -> f32;
+    fn msd_filter_soundpad(filter: *mut c_void, pcm: *const f32, frames: usize) -> usize;
     fn msd_filter_input_peak(filter: *mut c_void) -> f32;
+    fn msd_eq_channels(filter: *mut c_void) -> u32;
     fn msd_filter_rate(filter: *mut c_void) -> u32;
     fn msd_fade_out(filter: *mut c_void) -> bool;
     fn msd_update(filter: *mut c_void, values: *const f32, count: usize) -> i32;
@@ -226,7 +228,7 @@ fn params(
         _ => 10f32.powf(-wet_headroom(settings, rate) / 20.),
     };
     let fx = settings.fx.applied();
-    let mut values = Vec::with_capacity(26 + 3 * MAX_BANDS);
+    let mut values = Vec::with_capacity(29 + 3 * MAX_BANDS);
     values.extend([
         gain,
         settings.master,
@@ -254,6 +256,9 @@ fn params(
         fx.exp_release,
         fx.limit_release,
         channel as u8 as f32,
+        (mic && fx.auto_level) as u8 as f32,
+        if mic { fx.declick } else { 0. },
+        if mic { fx.mic_gain } else { 100. },
     ]);
     for b in &settings.bands {
         values.extend([b.hz, b.q, if b.enabled { b.gain } else { 0. }]);
@@ -435,6 +440,17 @@ impl Output {
         out.update(settings)?;
         Ok(out)
     }
+    /// Queue interleaved 48 kHz stereo for FaderQ Mic. Returns complete frames
+    /// accepted (up to 100 ms buffered). Idle, muted or full returns zero.
+    /// Keep playback time externally and skip expired frames on the next tick.
+    pub fn soundpad(&mut self, pcm: &[f32]) -> usize {
+        if !self.mic || pcm.len() < 2 {
+            return 0;
+        }
+        // The module copies the accepted prefix before returning.
+        unsafe { msd_filter_soundpad(self.filter.handle.as_ptr(), pcm.as_ptr(), pcm.len() / 2) }
+    }
+
     pub fn input_peak(&self) -> f32 {
         // Atomic read from this graph's private module.
         unsafe { msd_filter_input_peak(self.filter.handle.as_ptr()) }
@@ -475,7 +491,10 @@ impl Output {
         };
         self.update(target)?;
         if let Some(routes) = &mut self.routes {
-            routes.processing(enabled)?;
+            routes.processing(enabled, || {
+                // SAFETY: this Output owns the live filter for the duration of the call.
+                unsafe { msd_eq_channels(self.filter.handle.as_ptr()) }
+            })?;
         }
         Ok(self.refresh_delay(target))
     }

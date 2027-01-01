@@ -208,6 +208,7 @@ pub fn show(ctx: &Context, app: &mut App) {
         },
     );
     let gap = 14. * s;
+    crate::keyboard::input(ctx, app);
     sidebar(ctx, app, s, width);
     CentralPanel::default()
         .frame(Frame::new().fill(pal.bg).inner_margin(Margin {
@@ -230,6 +231,102 @@ pub fn show(ctx: &Context, app: &mut App) {
             ui.add_space(gap);
             if app.session.settings_open {
                 settings(ui, app, s);
+                return;
+            }
+            if app.mode == crate::Mode::Bindings {
+                let (custom, port) = match &app.source {
+                    Source::Device(Some(live)) => (
+                        live.feedback
+                            .as_ref()
+                            .is_some_and(crate::zoom::Feedback::custom),
+                        Some(live.name.as_str()),
+                    ),
+                    Source::Offline => (true, None),
+                    _ => (false, None),
+                };
+                {
+                    let only_keys = matches!(app.source, Source::Device(None));
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(tr("Bindings", "Привязки")).font(bold(ui.ctx(), 24. * s)),
+                        );
+                        ui.add_space(16. * s);
+                        if only_keys {
+                            ui.label(tr("Keyboard", "Клавиатура"));
+                        } else {
+                            let selected = if app.transport.keyboard.open {
+                                2
+                            } else {
+                                usize::from(app.transport.controls)
+                            };
+                            let (r, _) =
+                                ui.allocate_exact_size(vec2(430., 32.) * s, Sense::hover());
+                            let next = crate::theme::segments(
+                                ui,
+                                r,
+                                Id::new("binding-tabs"),
+                                &[
+                                    tr("Buttons", "Кнопки"),
+                                    tr("MIDI Learn", "Обучение MIDI"),
+                                    tr("Keyboard", "Клавиатура"),
+                                ],
+                                selected,
+                                s,
+                            );
+                            if next != selected {
+                                app.transport.controls = next == 1;
+                                app.transport.keyboard.open = next == 2;
+                                app.transport.keyboard.capture = None;
+                            }
+                        }
+                    });
+                    ui.add_space(12. * s);
+                    if only_keys || app.transport.keyboard.open {
+                        crate::keyboard::show(ui, app, s);
+                        return;
+                    }
+                    let before = app.session.prefs.bindings.clone();
+                    ScrollArea::vertical()
+                        .id_salt(("controller-bindings", app.transport.controls))
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            if app.transport.controls {
+                                ui.add_space(16. * s);
+                                app.transport.midi.ui(
+                                    ui,
+                                    app.mix.channel_count(),
+                                    port,
+                                    &app.profile,
+                                    s,
+                                );
+                                return;
+                            }
+                            app.transport.ui(
+                                ui,
+                                &mut app.session.prefs.bindings,
+                                &mut app.session.soundpad,
+                                s,
+                                crate::pads::Device {
+                                    profile: &app.profile,
+                                    port: port.unwrap_or("Demo"),
+                                    custom,
+                                    channels: app.mix.channel_count(),
+                                },
+                            );
+                        });
+                    if let Some(i) = app.transport.pads.open_slot.take() {
+                        app.session.soundpad.edit(i);
+                        app.switch(crate::Mode::Soundpad);
+                    }
+                    if before != app.session.prefs.bindings {
+                        app.save_session(true);
+                    }
+                }
+                return;
+            }
+            if app.mode == crate::Mode::Soundpad {
+                crate::soundpad::show(ui, app, s);
                 return;
             }
             if app.mode == crate::Mode::Io {
@@ -424,11 +521,18 @@ fn sidebar(ctx: &Context, app: &mut App, s: f32, width: f32) {
                     Icon::Effects,
                     K::F4,
                 ),
+                (Mode::Soundpad, "Soundpad", Icon::Pads, K::F8),
                 (
                     Mode::Io,
                     tr("Inputs / Outputs", "Входы / выходы"),
                     Icon::Routing,
                     K::F7,
+                ),
+                (
+                    Mode::Bindings,
+                    tr("Bindings", "Привязки"),
+                    Icon::Bindings,
+                    K::F9,
                 ),
             ];
             let active = tabs
@@ -995,13 +1099,12 @@ fn search_field(
     response
 }
 
-const TABS: [(&str, &str); 6] = [
+const TABS: [(&str, &str); 5] = [
     ("General", "Общие"),
     ("Audio", "Звук"),
     ("Profiles", "Профили"),
-    ("Bindings", "Привязки"),
     ("Diagnostics", "Диагностика"),
-    ("MIDI Learn", "Обучение MIDI"),
+    ("MIDI input", "MIDI-вход"),
 ];
 
 fn settings_match(query: &str) -> Option<usize> {
@@ -1013,7 +1116,6 @@ fn settings_match(query: &str) -> Option<usize> {
         "general density close to tray плотность сворачивать language english russian updates check github notifications язык русский английский обновления проверить уведомления appearance accent color colour rgb theme dark light layout standard compact level meters display segmented continuous peak hold startup run in background launch at login tray midi control fine adjustment reduce motion animation speed preview общие внешний вид оформление акцентный цвет акцента тема темная светлая интерфейс стандартный компактный индикаторы уровня шкала сегменты непрерывная удержание пиков запуск автозапуск входе систему удержание пика без анимации фоновый режим трей управление по midi точная настройка анимация скорость движения просмотр",
         "audio playback output processing default eq input restore source channels microphone mic device routing источник mono stereo left right звук аудио воспроизведение выход обработка звука на выходе по умолчанию эквалайзер вход восстанавливать восстановление микрофон устройство маршрутизация моно стерео левый правый каналы",
         "profiles saved create new duplicate rename delete load профили сохраненные создать новый копия копию переименовать удалить загрузить локальные данные",
-        "bindings media player transport midi learn button system shell command play pause stop previous next reset привязки плеер проигрыватель транспорт кнопки система команда оболочки воспроизвести пауза стоп предыдущий следующий сброс",
         "diagnostics midi monitor event log journal controller диагностика монитор журнал событий контроллер",
         "midi learn controller mapping fader knob encoder pan обучение midi контроллер назначения фейдер энкодер панорама",
     ];
@@ -1341,7 +1443,7 @@ fn settings(ui: &mut Ui, app: &mut App, s: f32) {
         ui.spacing_mut().item_spacing=vec2(8.,3.)*s;
         ui.spacing_mut().interact_size.y = 30.*s;
         crate::theme::reveal(ui, Id::new("settings-page"), app.session.settings_tab);
-        if app.session.settings_tab == 4 {
+        if app.session.settings_tab == 3 {
             diagnostics(ui, app, s);
             return;
         }
@@ -1416,7 +1518,7 @@ fn settings(ui: &mut Ui, app: &mut App, s: f32) {
                             }
                         }
                     }
-                    5=>{
+                    4=>{
                         section(ui,s,tr("Controller", "Контроллер"));
                         if demo || app.session.no_midi {
                             ui.weak(tr("MIDI is unavailable in this session.", "В этом сеансе MIDI недоступен."));
@@ -1429,13 +1531,10 @@ fn settings(ui: &mut Ui, app: &mut App, s: f32) {
                             }
                             return;
                         }
-                        let port=if let Source::Device(Some(l))=&app.source{Some(l.name.as_str())}else{None};
+                        let port=None;
                         app.transport.midi.ui(ui,app.mix.strips.len()-1,port,&app.profile,s);
                     }
-                    _ => {
-                        section(ui,s,tr("Media controls", "Управление плеером"));
-                        app.transport.ui(ui, &mut app.session.prefs.bindings, s);
-                    }
+                    _=>{}
                 }
             });
     });

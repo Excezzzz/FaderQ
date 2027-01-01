@@ -4,6 +4,8 @@ use eframe::egui::*;
 #[cfg_attr(windows, allow(dead_code))]
 pub enum Icon {
     Bell,
+    Pads,
+    Bindings,
     Equalizer,
     Mixer,
     Mic,
@@ -41,6 +43,25 @@ pub fn draw(p: &Painter, center: Pos2, icon: Icon, s: f32, color: Color32) {
         p.circle_stroke(v, r * u, pen);
     };
     match icon {
+        Icon::Bindings => {
+            arc(12., 12., 9., 0., 360.);
+            for (x, y) in [(6.5, 12.), (8., 8.), (12., 6.5), (16., 8.), (17.5, 12.)] {
+                p.circle_filled(at(x, y), 1.25 * u, color);
+            }
+            line(at(12., 18.), at(12., 21.));
+        }
+        Icon::Pads => {
+            for x in [3., 14.] {
+                for y in [3., 14.] {
+                    p.rect_stroke(
+                        Rect::from_min_size(at(x, y), vec2(7., 7.) * u),
+                        1.45 * u,
+                        pen,
+                        StrokeKind::Middle,
+                    );
+                }
+            }
+        }
         Icon::Routing => {
             ring(at(4., 12.), 2.3);
             for y in [5., 19.] {

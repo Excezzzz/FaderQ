@@ -14,6 +14,10 @@ use std::{
 pub struct Preferences {
     #[serde(default)]
     pub bindings: crate::transport::Bindings,
+    #[serde(default)]
+    pub monitor_sink: String,
+    #[serde(default)]
+    pub shortcuts: std::collections::BTreeMap<String, String>,
     pub light: bool,
     #[serde(default = "crate::theme::default_accent")]
     pub accent: [u8; 3],
@@ -64,6 +68,8 @@ impl Default for Preferences {
             fine: false,
             background: true,
             bindings: Default::default(),
+            monitor_sink: String::new(),
+            shortcuts: Default::default(),
         }
     }
 }
@@ -112,6 +118,7 @@ impl Snapshot {
     }
 }
 pub struct Session {
+    pub soundpad: crate::soundpad::Board,
     pub matrix: crate::matrix::Manager,
     pub notices: crate::notices::Center,
     pub mic_fx: bool,
@@ -143,6 +150,7 @@ pub struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self {
+            soundpad: Default::default(),
             matrix: Default::default(),
             mic_fx: false,
             mic_channel: Default::default(),
@@ -175,6 +183,8 @@ impl Default for Session {
 }
 fn valid_fx(fx: &Fx) -> bool {
     (0.0..=100.).contains(&fx.denoise)
+        && (0.0..=100.).contains(&fx.declick)
+        && (100.0..=400.).contains(&fx.mic_gain)
         && (0.0..=250.).contains(&fx.highpass)
         && (1000.0..=20000.).contains(&fx.lowpass)
         && (0.0..=100.).contains(&fx.reverb)
@@ -324,10 +334,39 @@ impl App {
             })
             .map_err(err)?;
         let mut saved = decode_profile(&data).map_err(err)?;
+        // Preserve learned shortcuts on upgrade, including global assignments
+        // stored outside the mix profile. A clean layout starts in Mute mode.
+        if serde_json::from_str::<serde_json::Value>(&data)
+            .map_err(err)?
+            .pointer("/prefs/bindings/banks")
+            .is_none()
+        {
+            let learned = db
+                .query_row(
+                    "SELECT json_array_length(state,'$.mappings')>0 FROM midi_learn WHERE id=1",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )
+                .unwrap_or(false);
+            let direct = db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM soundpad,
+                   json_each(coalesce(json_extract(state,'$.pads'),state)) AS pad
+                   WHERE json_extract(pad.value,'$.binding') IS NOT NULL)",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )
+                .unwrap_or(false);
+            if learned || direct || !saved.prefs.bindings.factory_buttons() {
+                saved.prefs.bindings.banks = Default::default();
+            }
+        }
         check(&saved)?;
         if !startup {
             let enabled = saved.prefs.auto_eq;
+            let bindings = std::mem::take(&mut saved.prefs.bindings);
             saved.prefs = self.session.prefs.clone();
+            saved.prefs.bindings = bindings;
             saved.prefs.auto_eq = enabled;
             write(db, name, &saved, false)?;
             self.session.matrix.stop();
@@ -366,7 +405,9 @@ impl App {
         self.mix.pan_target = None;
         self.mix.state = saved.mix;
         if matches!(self.source, crate::Source::Device(_)) {
-            if let Some(dismissed) = self.session.inactive_profiles.remove(name) {
+            if startup && std::env::var_os("FADERQ_RECOVERED").is_some() {
+                self.mix.resume_profile(Default::default());
+            } else if let Some(dismissed) = self.session.inactive_profiles.remove(name) {
                 self.mix.resume_profile(dismissed);
             } else {
                 self.mix.begin_session(
@@ -411,6 +452,7 @@ impl App {
             fresh.mic_custom = Custom::default();
             fresh.mix = Default::default();
             fresh.channels.clear();
+            fresh.prefs.bindings.banks.faders = 0;
             fresh.mic_on = false;
             fresh.mic_channel = Default::default();
             fresh.selected = 0;

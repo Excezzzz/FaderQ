@@ -34,18 +34,20 @@ enum {
     DRY_L, DRY_R, OUT_L, OUT_R, TRIM, MASTER, BYPASS, MUTE,
     DENOISE, HIGHPASS, THRESHOLD, RATIO, ATTACK, RELEASE, MAKEUP, CEILING, LIMITER,
     LOWPASS, REVERB, DECAY, PREDELAY, DAMPING, WIDTH,
-    STEREO_WIDTH, MONO_BASS, EXP_THRESHOLD, EXP_RATIO, EXP_RELEASE, LIMIT_RELEASE, MIC_CHANNEL, PORTS
+    STEREO_WIDTH, MONO_BASS, EXP_THRESHOLD, EXP_RATIO, EXP_RELEASE, LIMIT_RELEASE, MIC_CHANNEL,
+    AUTO_LEVEL, DECLICK, MIC_GAIN, PORTS
 };
 static const char *const names[PORTS] = {
     "DryL", "DryR", "OutL", "OutR", "Mult", "Master", "Bypass", "Mute",
     "Denoise", "Highpass", "Threshold", "Ratio", "Attack", "Release", "Makeup", "Ceiling", "Limiter",
     "Lowpass", "Reverb", "Decay", "Predelay", "Damping", "Width",
-    "StereoWidth", "MonoBass", "ExpThreshold", "ExpRatio", "ExpRelease", "LimitRelease", "MicChannel"
+    "StereoWidth", "MonoBass", "ExpThreshold", "ExpRatio", "ExpRelease", "LimitRelease", "MicChannel",
+    "AutoLevel", "Declick", "MicGain"
 };
 enum { INPUT = 1, OUTPUT = 2, CONTROL = 4, AUDIO = 8, BOUNDED = 3 };
 static const int types[PORTS] = {
     INPUT|AUDIO, INPUT|AUDIO, OUTPUT|AUDIO, OUTPUT|AUDIO,
-    [TRIM ... MIC_CHANNEL] = INPUT|CONTROL
+    [TRIM ... MIC_GAIN] = INPUT|CONTROL
 };
 static const Hint hints[PORTS] = {
     [TRIM ... MUTE] = {BOUNDED, 0, 1},
@@ -60,7 +62,9 @@ static const Hint hints[PORTS] = {
     [STEREO_WIDTH] = {BOUNDED, 0, 200}, [MONO_BASS] = {BOUNDED, 0, 300},
     [EXP_THRESHOLD] = {BOUNDED, -80, 0}, [EXP_RATIO] = {BOUNDED, 1, 8},
     [EXP_RELEASE] = {BOUNDED, 20, 1000}, [LIMIT_RELEASE] = {BOUNDED, 20, 1000},
-    [MIC_CHANNEL] = {BOUNDED, 0, 2}
+    [MIC_CHANNEL] = {BOUNDED, 0, 2},
+    [AUTO_LEVEL] = {BOUNDED, 0, 1}, [DECLICK] = {BOUNDED, 0, 100},
+    [MIC_GAIN] = {BOUNDED, 100, 400}
 };
 
 typedef struct {
@@ -263,6 +267,18 @@ typedef struct {
     DenoiseState *model;
     float input[FRAME], output[FRAME], dry[DELAY];
 } Voice;
+
+typedef struct {
+    float rms, probability, transient;
+} SpeechFrame;
+
+typedef struct {
+    SpeechFrame frames[DELAY / FRAME];
+    float floor, boost_db, previous_vad;
+    Ramp boost, duck, depth;
+    bool analyzing;
+} Speech;
+
 typedef struct {
     Ramp blend;
     double envelope, gain;
@@ -284,6 +300,7 @@ typedef struct {
     float reduction;
     double limit; // Avoid stalling just below unity on long releases.
     Voice voice[2];
+    Speech speech;
     unsigned pos, filled;
     size_t bands, active_end;
     unsigned revision, tuned;
@@ -298,8 +315,57 @@ static size_t control_count;
 static atomic_uint revision, privacy;
 _Static_assert(sizeof(unsigned) == sizeof(float), "Expected 32-bit control words");
 
+// One producer per private module, one mic callback. Leave one slot empty
+// to distinguish full from empty. Only the callback advances the read head.
+enum { PAD_SIZE = 4800 + 1 };
+static float pad[PAD_SIZE][2];
+static atomic_uint pad_read, pad_write, pad_reset;
+_Static_assert(ATOMIC_INT_LOCK_FREE == 2, "Soundpad requires lock-free indices");
+
+// Called by the control thread, serialized with pushes. An idle graph may
+// never run again, so don't wait for the consumer to acknowledge the reset.
+void msd_clear_soundpad(void) {
+    atomic_store(&pad_reset, 1);
+}
+
+size_t msd_soundpad(const float *pcm, size_t frames) {
+    if (atomic_load(&privacy) || atomic_load(&pad_reset)) return 0;
+    unsigned read = atomic_load_explicit(&pad_read, memory_order_acquire);
+    unsigned write = atomic_load_explicit(&pad_write, memory_order_relaxed);
+    unsigned space = (read + PAD_SIZE - write - 1) % PAD_SIZE;
+    if (frames > space) frames = space;
+    if (!frames) return 0;
+    size_t first = frames < PAD_SIZE - write ? frames : PAD_SIZE - write;
+    memcpy(pad + write, pcm, first * sizeof(*pad));
+    if (first < frames) memcpy(pad, pcm + first * 2, (frames - first) * sizeof(*pad));
+    atomic_store_explicit(&pad_write, (write + frames) % PAD_SIZE, memory_order_release);
+    return frames;
+}
+
+static void mix_soundpad(Processor *p, unsigned long count, float ceiling) {
+    unsigned read = atomic_load_explicit(&pad_read, memory_order_relaxed);
+    unsigned write = atomic_load_explicit(&pad_write, memory_order_acquire);
+    for (unsigned long i = 0; i < count && read != write; i++) {
+        float sum[2];
+        for (int c = 0; c < 2; c++) {
+            float sample = pad[read][c];
+            sum[c] = p->port[OUT_L + c][i] + (isfinite(sample) ? sample : 0);
+        }
+        // Link both channels to preserve the stereo image on peaks.
+        float peak = fmaxf(fabsf(sum[0]), fabsf(sum[1]));
+        float gain = peak > ceiling ? ceiling / peak : 1;
+        for (int c = 0; c < 2; c++)
+            p->port[OUT_L + c][i] = isfinite(sum[c]) ? sum[c] * gain : 0;
+        read = (read + 1) % PAD_SIZE;
+    }
+    atomic_store_explicit(&pad_read, read, memory_order_release);
+}
+
 void msd_publish(const float *values) {
-    if (values[MUTE - TRIM] >= .5f) atomic_store(&privacy, 1);
+    if (values[MUTE - TRIM] >= .5f) {
+        atomic_store(&privacy, 1);
+        msd_clear_soundpad();
+    }
     unsigned version = atomic_load_explicit(&revision, memory_order_relaxed);
     atomic_store_explicit(&revision, version + 1, memory_order_relaxed);
     atomic_thread_fence(memory_order_release);
@@ -596,21 +662,100 @@ static inline void reverberate(Reverb *r, float x[2], unsigned ramp) {
     x[1] = mix(x[1], mid - side, wet);
 }
 
-static void suppress(Processor *p, float x[2]) {
+// Measure the louder channel, preserving the stereo image and avoiding
+// cancellation. A sharp edge relative to frame RMS distinguishes key strikes
+// from sustained noise. Protect voiced consonants as VAD confidence rises.
+static SpeechFrame analyze_speech(Processor *p, unsigned start, float probability) {
+    float rms = 0, transient = 0;
+    for (int c = 0; c < 2; c++) {
+        const float *x = p->voice[c].dry + start;
+        float energy = 0, peak = 0, edge = 0;
+        for (unsigned j = 0; j < FRAME; j++) {
+            energy += x[j] * x[j];
+            peak = fmaxf(peak, fabsf(x[j]));
+            if (j) edge = fmaxf(edge, fabsf(x[j] - x[j-1]));
+        }
+        float level = sqrtf(energy / FRAME);
+        rms = fmaxf(rms, level);
+        if (peak > .002f && level > 0) {
+            float crest = (peak / level - 3.f) * .5f;
+            float sharp = (edge / level - 2.f) * .5f;
+            transient = fmaxf(transient, fminf(1, fminf(crest, sharp)));
+        }
+    }
+    // A single isolated impulse can itself cause a high VAD reading.
+    // Protect speech only when there was voice in the preceding frame too.
+    float prior = p->speech.previous_vad;
+    p->speech.previous_vad = probability;
+    if (transient > 0) probability = fminf(probability, prior);
+    return (SpeechFrame){rms, probability, transient};
+}
+
+static void level_speech(Speech *s, SpeechFrame frame) {
+    // Learn ambience only from non-speech. Freeze the learned boost during
+    // pauses, but fade its audible contribution out so it cannot lift hiss.
+    if (frame.probability < .2f && frame.transient < .25f) {
+        float speed = frame.rms < s->floor ? .1f : .015f;
+        s->floor += speed * (frame.rms - s->floor);
+    }
+    bool speech = frame.probability >= .6f && frame.transient < .5f &&
+                  frame.rms > fmaxf(.001f, 2 * s->floor);
+    if (speech) {
+        // Aim for -20 dBFS RMS. At 10 ms per frame, back off much faster
+        // than we raise distant speech. Leave loud speech to the compressor.
+        float target = fminf(18, fmaxf(0, -20 - 20 * log10f(frame.rms)));
+        // After a pause the stored gain belongs to the previous phrase.
+        // Never ramp back up past what the new voice level needs.
+        if (!s->boost.target) s->boost_db = fminf(s->boost_db, target);
+        s->boost_db += fminf(.25f, fmaxf(-1.5f, target - s->boost_db));
+    }
+    float extra = speech ? amplitude(s->boost_db) - 1 : 0;
+    set(&s->boost, extra, speech && extra < s->boost.value ? FRAME : 6 * FRAME);
+}
+
+static float click_depth(SpeechFrame frame) {
+    return .95f * frame.transient * (1 - .9f * frame.probability);
+}
+
+static void suppress(Processor *p, float x[2], bool leveling, bool enabled) {
     p->voice_dirty = true;
     const unsigned i = p->pos % FRAME;
+    const unsigned slot = p->pos / FRAME;
+    Speech *s = &p->speech;
     const float amount = tick(&p->amount);
+    // Only collect complete frames after analysis is switched back on.
+    if (!i) s->analyzing = leveling || s->depth.target;
     // Prime the delayed branch before crossfading away from real time.
-    if (p->filled == DELAY && p->amount.target > 0) set(&p->neural, 1, p->ramp);
+    if (p->filled == DELAY) {
+        if (enabled) set(&p->neural, 1, p->ramp);
+        if (s->analyzing && !i) {
+            SpeechFrame frame = s->frames[slot];
+            if (leveling) level_speech(s, frame);
+            set(&s->duck, click_depth(frame), FRAME);
+        }
+        // Use the existing delay to fade down 1 ms before a strike, even
+        // when it lands on the very first sample of the next frame.
+        if (s->analyzing && i == FRAME - 48) {
+            float next = click_depth(s->frames[(slot + 1) % (DELAY / FRAME)]);
+            if (next > s->duck.value) set(&s->duck, next, 48);
+        }
+    }
     const float blend = tick(&p->neural);
+    float gain = (1 + tick(&s->boost)) * (1 - tick(&s->depth) * tick(&s->duck));
+    float probability = 0;
     for (int c = 0; c < 2; c++) {
         Voice *v = &p->voice[c];
         const float aligned = v->dry[p->pos];
         v->dry[p->pos] = x[c];
         v->input[i] = x[c] * 32768.f;
-        x[c] = mix(x[c], mix(aligned, v->output[i] / 32768.f, amount), blend);
-        if (i == FRAME - 1) rnnoise_process_frame(v->model, v->output, v->input);
+        x[c] = mix(x[c], gain * mix(aligned, v->output[i] / 32768.f, amount), blend);
+        if (i == FRAME - 1) {
+            float vad = rnnoise_process_frame(v->model, v->output, v->input);
+            probability = fmaxf(probability, vad);
+        }
     }
+    if (s->analyzing && i == FRAME - 1)
+        s->frames[slot] = analyze_speech(p, slot * FRAME, probability);
     if (++p->pos == DELAY) p->pos = 0;
     if (p->filled < DELAY) p->filled++;
 }
@@ -619,6 +764,11 @@ static void run(void *handle, unsigned long count) {
     Processor *p = handle;
     receive_controls(p);
     bool muted = control(p, MUTE) >= .5f || (p->mic && atomic_load(&privacy));
+    if (p->mic) {
+        bool reset = atomic_load(&pad_reset);
+        if (muted || reset) atomic_store(&pad_read, atomic_load(&pad_write));
+        if (reset) atomic_store(&pad_reset, 0);
+    }
     unsigned channel = p->mic ? (unsigned)control(p, MIC_CHANNEL) : 0;
     if (channel != p->mic_channel) atomic_store(&input_peak, 0);
     if (channel) {
@@ -636,6 +786,7 @@ static void run(void *handle, unsigned long count) {
         atomic_store_explicit(&reduction_db100, 0, memory_order_relaxed);
         p->path = (Crossfade){0};
         p->neural = (Ramp){0};
+        p->speech = (Speech){0};
         p->filled = p->pos = 0;
         p->hp = p->lp = p->side_hp = (Butterworth){0};
         p->expander = (Expander){0};
@@ -658,6 +809,9 @@ static void run(void *handle, unsigned long count) {
     bool bypass = control(p, BYPASS) >= .5f;
     Crossfade *path = &p->path;
     float master = muted ? 0 : control(p, MASTER);
+    // Share the wet makeup ramp so manual gain precedes limiting and pad mixing.
+    float makeup = amplitude(control(p, MAKEUP));
+    if (p->mic) makeup *= control(p, MIC_GAIN) * .01f;
     unsigned transition = ramp;
     if (!path->started) {
         // Playback takes over from the original route. Never start a mic
@@ -667,7 +821,6 @@ static void run(void *handle, unsigned long count) {
         transition = (unsigned)fmax(1, p->rate * .020);
         float trim = control(p, TRIM);
         p->trim = (Ramp){.value = trim, .target = trim};
-        float makeup = amplitude(control(p, MAKEUP));
         p->makeup = (Ramp){.value = makeup, .target = makeup};
     } else if (bypass != path->bypass) {
         transition = (unsigned)fmax(1, p->rate * .075);
@@ -693,7 +846,7 @@ static void run(void *handle, unsigned long count) {
             if (b->left || b->mix) p->active_end = j + 1;
         }
     }
-    set(&p->makeup, amplitude(control(p, MAKEUP)), ramp);
+    set(&p->makeup, makeup, ramp);
     tune(&p->hp, control(p, HIGHPASS), p->rate, ramp);
     float hz = control(p, LOWPASS);
     tune(&p->lp, hz < 20000 ? hz : 0, p->rate, ramp);
@@ -703,7 +856,24 @@ static void run(void *handle, unsigned long count) {
     tune(&p->side_hp, control(p, MONO_BASS), p->rate, ramp);
     float amount = p->mic ? control(p, DENOISE) * .01f : 0;
     set(&p->amount, amount, ramp);
-    if (!amount) set(&p->neural, 0, ramp);
+    bool leveling = p->mic && control(p, AUTO_LEVEL) >= .5f;
+    float depth = p->mic ? control(p, DECLICK) * .01f : 0;
+    bool enabled = amount || leveling || depth;
+    set(&p->speech.depth, depth, ramp);
+    if (!leveling) {
+        p->speech.boost_db = p->speech.floor = 0;
+        set(&p->speech.boost, 0, ramp);
+    }
+    if (!enabled) set(&p->neural, 0, ramp);
+    if (!leveling && !depth && p->speech.analyzing) {
+        // RNNoise can stay active. Invalidate decisions immediately, even
+        // during a gain fade, without disturbing the audio delay line.
+        Speech *s = &p->speech;
+        s->analyzing = false;
+        memset(s->frames, 0, sizeof(s->frames));
+        s->previous_vad = 0;
+        set(&s->duck, 0, ramp);
+    }
     bool expanding = p->expander.blend.left || p->expander.blend.value;
     float slope = 1 - 1 / control(p, RATIO);
     float threshold = control(p, THRESHOLD);
@@ -722,8 +892,11 @@ static void run(void *handle, unsigned long count) {
         double signal[2] = {dry[0], dry[1]};
         for (size_t j = 0; j < p->active_end; j++) peak_sample(&p->eq[j], signal);
         float x[2] = {signal[0], signal[1]};
-        if (amount || p->neural.value) suppress(p, x);
-        else p->filled = p->pos = 0;
+        if (enabled || p->neural.value) suppress(p, x, leveling, enabled);
+        else if (p->filled) {
+            p->filled = p->pos = 0;
+            p->speech = (Speech){0};
+        }
 
         filter_sample(&p->hp, x, 2, false);
         filter_sample(&p->lp, x, 2, true);
@@ -750,9 +923,12 @@ static void run(void *handle, unsigned long count) {
         if (channel) x[0] = x[1] = .5f * x[0] + .5f * x[1];
         else image_stereo(p, x);
         float bound = 1;
-        if (limiter) {
+        // Keep automatic boost safe through fade-out even with the user
+        // limiter off. Leave the bypass and soundpad paths untouched.
+        if (limiter || leveling || p->speech.boost.value) {
+            float bound_peak = limiter ? ceiling : .89125094f; // -1 dBFS
             float peak = fmaxf(fabsf(x[0]), fabsf(x[1]));
-            if (peak > ceiling) bound = ceiling / peak;
+            if (peak > bound_peak) bound = bound_peak / peak;
         }
         p->limit = fmin(bound, p->limit + (1 - p->limit) * limit_release);
         if (bound == 1 && p->limit > .9999999) p->limit = 1;
@@ -763,6 +939,7 @@ static void run(void *handle, unsigned long count) {
                                      dry[c] * w.dry + processed * w.wet;
         }
     }
+    if (p->mic) mix_soundpad(p, count, limiter ? ceiling : 1);
     while (p->active_end) {
         Peak *last = &p->eq[p->active_end - 1];
         if (last->mix || last->left) break;

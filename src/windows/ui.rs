@@ -12,6 +12,26 @@ use crate::{
 use eframe::egui::*;
 use std::time::Duration;
 
+#[path = "keyboard.rs"]
+mod keyboard;
+
+#[derive(Clone, Copy, PartialEq, Hash)]
+enum Page {
+    Mixer,
+    Keyboard,
+    Settings,
+}
+
+impl Page {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Mixer => t("Mixer", "Микшер"),
+            Self::Keyboard => t("Keyboard", "Клавиши"),
+            Self::Settings => t("Settings", "Настройки"),
+        }
+    }
+}
+
 pub fn run() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
@@ -41,7 +61,8 @@ pub fn run() -> eframe::Result {
                 prefs: Preferences::load(),
                 audio: Audio::new(),
                 controller: Controller::new(),
-                settings: false,
+                page: Page::Mixer,
+                keyboard: Default::default(),
                 notices,
                 quitting: false,
             }))
@@ -56,26 +77,45 @@ struct App {
     prefs: Preferences,
     start_hidden: bool,
     no_midi: bool,
-    settings: bool,
+    page: Page,
+    keyboard: keyboard::Keyboard,
     notices: Center,
     quitting: bool,
 }
 
+impl Drop for App {
+    fn drop(&mut self) {
+        if let Ok(tray) = &self.tray {
+            self.keyboard.clear(tray);
+        }
+    }
+}
+
 impl App {
-    fn window_events(&mut self, ctx: &Context) {
+    fn show_window(ctx: &Context) {
+        ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(ViewportCommand::Focus);
+    }
+
+    fn window_events(&mut self, ctx: &Context, snapshot: &Snapshot) {
         use ViewportCommand as Cmd;
         if std::mem::take(&mut self.start_hidden) {
             ctx.send_viewport_cmd(Cmd::Visible(false));
         }
         if let Ok(tray) = &self.tray {
-            while let Some(action) = tray.poll() {
-                match action {
-                    Action::Show => {
-                        ctx.send_viewport_cmd(Cmd::Visible(true));
-                        ctx.send_viewport_cmd(Cmd::Minimized(false));
-                        ctx.send_viewport_cmd(Cmd::Focus);
-                    }
-                    Action::Quit => self.quitting = true,
+            if let Some(err) = self.keyboard.sync(&self.prefs, tray) {
+                self.notices.error(err);
+            }
+            self.keyboard.input(ctx, &mut self.prefs, tray);
+        }
+        while let Some(action) = self.tray.as_ref().ok().and_then(Tray::poll) {
+            match action {
+                Action::Show => Self::show_window(ctx),
+                Action::Hotkey(chord) => self.hotkey(ctx, snapshot, chord),
+                Action::Quit => {
+                    self.quitting = true;
+                    break;
                 }
             }
         }
@@ -125,19 +165,22 @@ impl App {
                     c.muted,
                 );
 
-                for (settings, icon, name, key) in [
-                    (false, Icon::Mixer, t("Mixer", "Микшер"), Key::F2),
-                    (true, Icon::Settings, t("Settings", "Настройки"), Key::F5),
+                for (page, icon, key, y) in [
+                    (Page::Mixer, Icon::Mixer, Key::F2, 99.),
+                    (Page::Keyboard, Icon::Bindings, Key::F9, 145.),
+                    (Page::Settings, Icon::Settings, Key::F5, r.height() - 36.),
                 ] {
-                    let y = if settings { r.height() - 36. } else { 99. };
+                    let name = page.title();
                     let row = Rect::from_center_size(at(77., y), vec2(138., 40.));
                     let response = ui
-                        .interact(row, Id::new(("sidebar", settings)), Sense::click())
+                        .interact(row, Id::new(("sidebar", page)), Sense::click())
                         .on_hover_cursor(CursorIcon::PointingHand);
-                    if response.clicked() || ctx.input(|i| i.key_pressed(key)) {
-                        self.settings = settings;
+                    if response.clicked()
+                        || ctx.input(|i| i.modifiers.is_none() && i.key_pressed(key))
+                    {
+                        self.page = page;
                     }
-                    let active = self.settings == settings;
+                    let active = self.page == page;
                     let ink = if active { c.accent } else { c.fg };
                     if response.hovered() || response.has_focus() {
                         p.rect_filled(row, 7., c.hover);
@@ -287,7 +330,6 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
-        self.window_events(ctx);
         // Keep polling MIDI even with the mixer hidden or Settings open.
         let snapshot = self.audio.snapshot();
         self.controller.resize(self.prefs.app_strips);
@@ -299,17 +341,19 @@ impl eframe::App for App {
             ctx,
             &mut self.notices,
         );
+        self.window_events(ctx, &snapshot);
         self.notices
             .track("audio", snapshot.error.as_deref().unwrap_or_default(), true);
         ctx.request_repaint_after(Duration::from_millis(33));
         theme::animate(ctx, &self.prefs);
         let c = theme::palette(ctx);
-        let was_settings = self.settings;
+        let previous = self.page;
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.settings = false;
+            self.page = Page::Mixer;
         }
         self.sidebar(ctx, c);
-        if was_settings && !self.settings {
+        if previous != self.page {
+            self.keyboard.cancel();
             self.controller.learn.cancel();
         }
         let mut added = false;
@@ -317,12 +361,8 @@ impl eframe::App for App {
             .frame(Frame::NONE.fill(c.bg).inner_margin(20))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.heading(if self.settings {
-                        t("Settings", "Настройки")
-                    } else {
-                        t("Mixer", "Микшер")
-                    });
-                    if !self.settings {
+                    ui.heading(self.page.title());
+                    if self.page == Page::Mixer {
                         added = ui
                             .add_enabled(
                                 self.prefs.app_strips < MAX_STRIPS,
@@ -342,8 +382,17 @@ impl eframe::App for App {
                 ui.add_space(10.);
                 ui.separator();
                 ui.add_space(10.);
-                theme::reveal(ui, Id::new("page"), self.settings as usize);
-                if self.settings {
+                theme::reveal(ui, Id::new("page"), self.page as usize);
+                if self.page == Page::Keyboard {
+                    if let Ok(tray) = &self.tray {
+                        self.keyboard.ui(ui, &mut self.prefs, tray);
+                    } else {
+                        ui.label(t(
+                            "Global shortcuts require the system tray.",
+                            "Для горячих клавиш нужен системный трей.",
+                        ));
+                    }
+                } else if self.page == Page::Settings {
                     ScrollArea::vertical().show(ui, |ui| self.preferences(ui, c));
                 } else if mixer(
                     ui,

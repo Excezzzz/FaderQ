@@ -4,7 +4,7 @@ use crate::{
     notices::post,
     theme,
 };
-use eframe::egui::{self, FontId, RichText, TextEdit, Ui, vec2};
+use eframe::egui::{self, FontId, TextEdit, Ui, vec2};
 use serde::{Deserialize, Serialize};
 use std::{
     process::{Child, Command, Stdio},
@@ -465,12 +465,16 @@ static ZOOM_BUTTONS: LazyLock<Vec<(&str, Binding)>> = LazyLock::new(|| {
 pub struct Bindings {
     player: String,
     buttons: Vec<Binding>,
+    pub pads: crate::pads::Mappings,
+    pub banks: crate::banks::Banks,
 }
 
 impl Default for Bindings {
     fn default() -> Self {
         Self {
             player: String::new(),
+            pads: Default::default(),
+            banks: crate::banks::Banks::factory(),
             buttons: ZOOM_BUTTONS.iter().map(|(_, b)| b.clone()).collect(),
         }
     }
@@ -594,23 +598,20 @@ fn run(input: mpsc::Receiver<Job>, report: mpsc::Sender<Event>) {
 
 #[derive(Default)]
 pub struct Controller {
+    pub keyboard: crate::keyboard::Editor,
+    pub controls: bool,
     pub midi: crate::learn::Learn,
+    pub pads: crate::pads::Editor,
     pub purge_on_exit: bool,
     worker: Option<Worker>,
     error: Option<String>,
     players: Option<Result<Vec<Player>, String>>,
     refreshing: bool,
     last_ui: Option<Instant>,
-    learn_until: Option<Instant>,
-    learned: Option<Key>,
-    scroll_to_learned: bool,
     draft: Option<(Key, String)>,
 }
 
 impl Controller {
-    pub fn cancel_learn(&mut self) {
-        self.learn_until = None;
-    }
     pub fn media(&mut self, bindings: &Bindings, label: &str) {
         let action = match label {
             "PLAY" => Action::PlayPause,
@@ -625,30 +626,10 @@ impl Controller {
         }
     }
 
-    fn learning(&mut self) -> bool {
-        if self.learn_until.is_some_and(|end| Instant::now() >= end) {
-            self.cancel_learn();
-            post(t("Learn timed out", "Время обучения истекло"), true);
-        }
-        self.learn_until.is_some()
-    }
-
     /// Returns true if the press should bypass mode and mixer shortcuts.
     pub fn press(&mut self, bindings: &mut Bindings, channel: u8, note: u8) -> bool {
         let key = (channel, note);
         let button = bindings.buttons.iter().find(|b| b.key == key);
-        if self.learning() {
-            self.cancel_learn();
-            if button.is_none() {
-                bindings.buttons.push(Binding {
-                    key,
-                    action: Action::Off,
-                });
-            }
-            self.learned = Some(key);
-            self.scroll_to_learned = true;
-            return true;
-        }
         let Some(job) = button.and_then(|b| b.action.job(&bindings.player)) else {
             return false;
         };
@@ -795,8 +776,14 @@ impl Controller {
         }
     }
 
-    pub fn ui(&mut self, ui: &mut Ui, bindings: &mut Bindings, s: f32) {
-        let pal = theme::palette(ui.ctx());
+    pub fn ui(
+        &mut self,
+        ui: &mut Ui,
+        bindings: &mut Bindings,
+        board: &mut crate::soundpad::Board,
+        s: f32,
+        device: crate::pads::Device<'_>,
+    ) {
         self.poll(&bindings.player);
         let reopening = self
             .last_ui
@@ -808,194 +795,121 @@ impl Controller {
         if self.refreshing {
             ui.ctx().request_repaint_after(Duration::from_millis(75));
         }
-        let learning = self.learning();
         ui.spacing_mut().item_spacing = vec2(9., 4.) * s;
         ui.spacing_mut().interact_size.y = 30. * s;
         ui.style_mut().override_font_id = Some(FontId::proportional(14. * s));
-        ui.visuals_mut().override_text_color = Some(pal.fg);
-        ui.horizontal(|ui| {
-            self.player_picker(ui, &mut bindings.player, s);
-            ui.scope(|ui| {
-                let title = if learning {
-                    t("Cancel learn", "Отменить")
-                } else {
-                    t("Learn button", "Обучить кнопку")
-                };
-                if ui.add(theme::action(title, s)).clicked() {
-                    self.learn_until =
-                        (!learning).then(|| Instant::now() + Duration::from_secs(15));
-                    self.learned = None;
-                }
-            });
-        });
-        if learning {
-            if let Some(end) = self.learn_until {
-                ui.ctx()
-                    .request_repaint_after(end.saturating_duration_since(Instant::now()));
-            }
-            ui.colored_label(
-                pal.accent,
-                t("Press a MIDI button within 15 seconds to select it without running its action.", "Нажмите MIDI-кнопку в течение 15 секунд, чтобы выбрать её без выполнения действия."),
-            );
-        } else {
-            ui.colored_label(
-                pal.muted,
-                t(
-                    "These actions also work in the background. MIDI channels are numbered 1–16.",
-                    "Действия работают и в фоне. Каналы MIDI пронумерованы от 1 до 16.",
-                ),
-            );
+        ui.visuals_mut().override_text_color = Some(theme::palette(ui.ctx()).fg);
+        let mut inspector = Inspector {
+            draft: &mut self.draft,
+            midi: &self.midi,
+            port: device.port,
+        };
+        if let Some((key, true)) = self.pads.ui(ui, bindings, board, s, device, &mut inspector) {
+            self.midi.unbind(device.port, key);
+            board.unbind(device.port, key);
         }
-        let mut remove = None;
-        for binding in &mut bindings.buttons {
-            ui.separator();
-            let key = binding.key;
-            let selected = self.learned == Some(key);
-            let row = ui.push_id(key, |ui| {
-                if self.row(ui, binding, selected, s) {
-                    remove = Some(key);
-                }
-            });
-            if selected && self.scroll_to_learned {
-                row.response.scroll_to_me(Some(egui::Align::Center));
-                self.scroll_to_learned = false;
-            }
-        }
-        if let Some(key) = remove {
-            bindings.buttons.retain(|b| b.key != key);
-            if self.learned == Some(key) {
-                self.learned = None;
-            }
-        }
+        ui.add_space(12. * s);
+        ui.separator();
+        ui.add_space(8. * s);
+        ui.horizontal_wrapped(|ui| self.player_picker(ui, &mut bindings.player, s));
     }
-
-    fn row(&mut self, ui: &mut Ui, binding: &mut Binding, selected: bool, s: f32) -> bool {
-        let pal = theme::palette(ui.ctx());
-        let key = binding.key;
-        let factory = ZOOM_BUTTONS.iter().find(|(_, b)| b.key == key);
-        let mut remove = false;
-        let mut focus_command = false;
-        ui.horizontal(|ui| {
-            let color = if selected { pal.accent } else { pal.fg };
-            ui.add_sized(
-                vec2(64., 30.) * s,
-                egui::Label::new(
-                    RichText::new(factory.map_or("MIDI", |(name, _)| *name))
-                        .color(color)
-                        .strong(),
-                ),
-            );
-            ui.add_sized(
-                vec2(142., 30.) * s,
-                egui::Label::new(
-                    RichText::new(format!(
-                        "{} {}   ·   {} {}",
-                        t("Ch", "Кан."),
-                        key.0 + 1,
-                        t("Note", "Нота"),
-                        key.1
-                    ))
-                    .color(pal.muted),
-                ),
-            );
-            ui.scope(|ui| {
-                let rect = egui::Rect::from_min_size(ui.cursor().min, vec2(180., 32.) * s);
-                theme::dropdown(ui, "action", rect, s)
-                    .selected_text(binding.action.label())
-                    .show_ui(ui, |ui| {
-                        for action in [
-                            Action::Off,
-                            Action::PlayPause,
-                            Action::Stop,
-                            Action::Previous,
-                            Action::Next,
-                        ] {
-                            if ui
-                                .selectable_label(binding.action == action, action.label())
-                                .clicked()
-                            {
-                                binding.action = action;
-                                self.draft = None;
-                            }
-                        }
-                        let command = matches!(binding.action, Action::Command(_));
-                        if ui
-                            .selectable_label(command, t("System command", "Системная команда"))
-                            .clicked()
-                        {
-                            let text = match &binding.action {
-                                Action::Command(text) => text.clone(),
-                                _ => String::new(),
-                            };
-                            self.draft = Some((key, text));
-                            focus_command = true;
-                        }
-                    });
+}
+pub struct Inspector<'a> {
+    draft: &'a mut Option<(Key, String)>,
+    pub midi: &'a crate::learn::Learn,
+    port: &'a str,
+}
+impl Inspector<'_> {
+    pub fn command(
+        &mut self,
+        ui: &mut Ui,
+        bindings: &mut Bindings,
+        key: crate::midi::Key,
+        changed: bool,
+        s: f32,
+    ) -> bool {
+        let mut replace = changed;
+        if let crate::midi::Key::Note(ch, n) = key {
+            let k = (ch, n);
+            let old = bindings.buttons.iter().find(|b| b.key == k);
+            let command = old.and_then(|b| match &b.action {
+                Action::Command(c) => Some(c.as_str()),
+                _ => None,
             });
-            ui.scope(|ui| {
-                if let Some((_, default)) = factory {
-                    if ui
-                        .add_enabled(
-                            binding.action != default.action,
-                            theme::action(t("Reset", "Сбросить"), s),
-                        )
-                        .clicked()
-                    {
-                        binding.action = default.action.clone();
-                        self.draft = None;
-                    }
-                } else if ui.add(theme::action(t("Remove", "Удалить"), s)).clicked() {
-                    remove = true;
-                    self.draft = None;
+            if changed {
+                *self.draft = None;
+                bindings.buttons.retain(|b| b.key != k);
+                if let Some((_, default)) = ZOOM_BUTTONS.iter().find(|(_, b)| b.key == k) {
+                    bindings.buttons.push(default.clone());
                 }
-                if let Action::Command(text) = &binding.action {
-                    if ui.add(theme::action(t("Edit", "Изменить"), s)).clicked() {
-                        self.draft = Some((key, text.clone()));
-                        focus_command = true;
-                    }
-                    ui.add(egui::Label::new(RichText::new(text).color(pal.muted)).truncate());
-                }
-            });
-        });
-        if let Some((editing, text)) = &mut self.draft
-            && *editing == key
-        {
-            ui.colored_label(
-                pal.muted,
-                t("Save to run this command with /bin/sh on each press. Use only commands you trust.", "После сохранения каждое нажатие запускает команду через /bin/sh. Используйте только команды, которым доверяете."),
-            );
-            let mut close = false;
+            } else if let Some(text) = self.edit_command(ui, k, command, s) {
+                bindings.buttons.retain(|b| b.key != k);
+                bindings.buttons.push(Binding {
+                    key: k,
+                    action: Action::Command(text),
+                });
+                bindings.pads.restore_default(self.port, false, key);
+                replace = true;
+            }
+        }
+        replace
+    }
+    fn edit_command(&mut self, ui: &mut Ui, key: Key, old: Option<&str>, s: f32) -> Option<String> {
+        if self.draft.as_ref().is_some_and(|(k, _)| *k != key) {
+            *self.draft = None;
+        }
+        if self.draft.is_none() {
             ui.horizontal(|ui| {
-                let width = ui.available_width() - 210. * s - 2. * ui.spacing().item_spacing.x;
-                let response = crate::panel::text_field(
-                    ui,
-                    width,
-                    egui::Id::new(("shell-command", key)),
-                    TextEdit::singleline(text),
-                    t("Shell command", "Команда оболочки"),
-                    s,
-                );
-                if focus_command {
-                    response.request_focus();
-                }
                 if ui
-                    .add_enabled(
-                        !text.trim().is_empty(),
-                        theme::action(t("Save", "Сохранить"), s),
-                    )
+                    .add(theme::action(t("System command", "Системная команда"), s))
                     .clicked()
                 {
-                    binding.action = Action::Command(std::mem::take(text));
-                    close = true;
+                    *self.draft = Some((key, old.unwrap_or_default().into()));
                 }
-                if ui.add(theme::action(t("Cancel", "Отмена"), s)).clicked() {
-                    close = true;
+                if let Some(text) = old {
+                    ui.add(egui::Label::new(text).truncate());
                 }
             });
-            if close {
-                self.draft = None;
-            }
         }
-        remove
+        let (_, text) = self.draft.as_mut()?;
+        ui.weak(t("Only save commands you trust. Each press runs the command as your user.","Сохраняйте только проверенные команды. Каждое нажатие запускает команду от вашего имени."));
+        let mut save = false;
+        let mut cancel = false;
+        ui.vertical(|ui| {
+            let width = ui.available_width();
+            crate::panel::text_field(
+                ui,
+                width,
+                egui::Id::new(("shell-command", key)),
+                TextEdit::singleline(text),
+                t("Shell command", "Команда оболочки"),
+                s,
+            );
+            save = ui
+                .add_enabled(
+                    !text.trim().is_empty(),
+                    theme::action(t("Save", "Сохранить"), s),
+                )
+                .clicked();
+            cancel = ui.add(theme::action(t("Cancel", "Отмена"), s)).clicked();
+        });
+        if cancel {
+            *self.draft = None;
+        }
+        if save {
+            return self.draft.take().map(|(_, text)| text);
+        }
+        None
+    }
+}
+
+impl Bindings {
+    pub fn factory_buttons(&self) -> bool {
+        self.pads == Default::default() && self.buttons == Self::default().buttons
+    }
+    pub fn notes(&self) -> impl Iterator<Item = (crate::midi::Key, &'static str)> + '_ {
+        self.buttons
+            .iter()
+            .map(|b| (crate::midi::Key::Note(b.key.0, b.key.1), b.action.label()))
     }
 }

@@ -7,9 +7,13 @@ compile_error!("FaderQ supports Linux and Windows.");
 #[path = "windows/audio.rs"]
 mod audio;
 #[cfg(target_os = "linux")]
+mod banks;
+#[cfg(target_os = "linux")]
 mod calibrate;
 #[cfg(target_os = "linux")]
 mod capture_routes;
+#[cfg(target_os = "linux")]
+mod clip_library;
 mod color_picker;
 #[cfg(target_os = "linux")]
 mod console;
@@ -32,6 +36,10 @@ mod input;
 mod io_panel;
 #[cfg(target_os = "linux")]
 mod jack;
+#[cfg(target_os = "linux")]
+mod key_actions;
+#[cfg(target_os = "linux")]
+mod keyboard;
 mod learn;
 #[cfg(target_os = "linux")]
 mod matrix;
@@ -43,6 +51,10 @@ mod mixer;
 mod notices;
 #[cfg(target_os = "linux")]
 mod output;
+#[cfg(target_os = "linux")]
+mod pad_monitor;
+#[cfg(target_os = "linux")]
+mod pads;
 #[cfg(target_os = "linux")]
 mod panel;
 #[cfg(target_os = "linux")]
@@ -62,6 +74,8 @@ mod session;
 #[cfg(windows)]
 #[path = "windows/session.rs"]
 mod session;
+#[cfg(target_os = "linux")]
+mod soundpad;
 #[cfg(target_os = "linux")]
 mod spectrum;
 mod theme;
@@ -113,6 +127,10 @@ struct Monitor {
     flashes: std::collections::BTreeMap<(u8, u8), Instant>,
     last: String,
     values: Vec<Option<Event>>,
+    #[cfg(target_os = "linux")]
+    soundpad_holds: banks::SoundpadHolds,
+    #[cfg(target_os = "linux")]
+    reconnect: Option<(String, Instant)>,
     held: BTreeSet<(u8, u8)>,
     log: VecDeque<String>,
 }
@@ -183,6 +201,8 @@ enum Mode {
     Mic,
     Effects,
     Io,
+    Soundpad,
+    Bindings,
 }
 #[cfg(target_os = "linux")]
 struct App {
@@ -255,7 +275,10 @@ impl App {
         };
         let mixer = self.session.unfocused
             || self.session.settings_open
-            || matches!(self.mode, Mode::Mix | Mode::Effects | Mode::Io);
+            || matches!(
+                self.mode,
+                Mode::Mix | Mode::Effects | Mode::Io | Mode::Soundpad | Mode::Bindings
+            );
         let Source::Device(Some(live)) = &mut self.source else {
             return;
         };
@@ -320,30 +343,192 @@ impl App {
             Block => {}
         }
     }
+    pub(crate) fn soundpad_active(&self) -> bool {
+        self.mode == Mode::Soundpad && !self.session.unfocused && !self.session.settings_open
+    }
+
+    fn soundpad_input(&mut self, data: &[u8]) -> bool {
+        let Source::Device(Some(live)) = &self.source else {
+            return false;
+        };
+        let Some((key, event)) = midi::decode(data) else {
+            return false;
+        };
+        let custom = live.feedback.as_ref().is_some_and(zoom::Feedback::custom);
+        let bank = match key {
+            Key::Note(9, n) if custom => zoom::pad(n).unwrap_or_default() / 8,
+            _ => 0,
+        };
+        let Some((slot, _)) = self
+            .profile
+            .soundpad_buttons(custom, bank)
+            .find(|&(_, k)| k == key)
+        else {
+            return false;
+        };
+        let capture = self.soundpad_active()
+            && !self.session.soundpad.learning()
+            && !self.transport.midi.learning()
+            && !self.transport.pads.learning()
+            && self.soundpad_available(&live.name, custom, key);
+        if self.state.soundpad_holds.consume(key, event, capture) {
+            return true;
+        }
+        if capture && matches!(event, Event::Press | Event::Absolute(1.., _)) {
+            if let Source::Device(Some(live)) = &mut self.source
+                && let Some(feedback) = &mut live.feedback
+            {
+                feedback.observe(data);
+            }
+            self.button_action(pads::Action::Soundpad(
+                self.session.soundpad.page() * soundpad::SLOTS + slot,
+            ));
+            return true;
+        }
+        false
+    }
+
     fn receive(&mut self, data: &[u8]) {
         // Diagnostic inspection should never write to the mixer.
-        if self.session.settings_open && self.session.settings_tab == 4 && !self.session.unfocused {
+        if self.soundpad_input(data)
+            || (self.session.settings_open
+                && self.session.settings_tab == 3
+                && !self.session.unfocused)
+        {
             self.state.receive(&self.profile, data);
             return;
         }
         if let Source::Device(Some(live)) = &mut self.source
             && let Some(feedback) = &mut live.feedback
         {
+            if let Some(page) = feedback.page_report(data) {
+                self.controller_page(page);
+                return;
+            }
+            let previous = feedback.bank();
             feedback.observe(data);
+            if let Some(bank) = feedback.bank()
+                && previous.is_some_and(|old| old != bank)
+                && !self.transport.pads.learning()
+                && !self.session.soundpad.learning()
+                && !self.transport.midi.learning()
+            {
+                match self.session.prefs.bindings.banks.pads {
+                    banks::Layout::Sounds => self.session.soundpad.set_page(bank),
+                    banks::Layout::Normal => self.controller_page(bank),
+                    _ => {}
+                }
+            }
         }
-        if let Source::Device(Some(live)) = &mut self.source
+        let offset = self.fader_page() * self.bank_width();
+        if let Source::Device(Some(live)) = &self.source
             && let Some((key, event)) = midi::decode(data)
-            && let Some(action) = self.transport.midi.intercept(&live.name, key, event)
         {
-            self.learned(action);
-            return;
+            let custom = live.feedback.as_ref().is_some_and(zoom::Feedback::custom);
+            let bindings = &mut self.session.prefs.bindings;
+            let group = banks::Group::from_key(key, &self.profile, custom);
+            if self.transport.midi.learning() {
+                let action = self.transport.midi.intercept(&live.name, key, event);
+                if !self.transport.midi.learning()
+                    && self.transport.midi.has_mapping(&live.name, key)
+                {
+                    if let Some(g) = group {
+                        *g.layout(&mut bindings.banks) = banks::Layout::Custom;
+                    }
+                    bindings.pads.restore_default(&live.name, custom, key);
+                    self.session.soundpad.unbind(&live.name, key);
+                }
+                if let Some(action) = action {
+                    self.learned(action);
+                }
+                self.state.receive(&self.profile, data);
+                return;
+            }
+            if self.session.soundpad.learning() && !matches!(key, Key::Bend(_)) {
+                if matches!(event, Event::Press | Event::Absolute(1.., _)) {
+                    self.transport.midi.unbind(&live.name, key);
+                    if let Some(g) = group {
+                        *g.layout(&mut bindings.banks) = banks::Layout::Custom;
+                    }
+                    bindings.pads.restore_default(&live.name, custom, key);
+                }
+                self.session.soundpad.midi(&live.name, custom, key, event);
+                self.state.receive(&self.profile, data);
+                return;
+            }
+            let layout = group
+                .map(|g| *g.layout(&mut bindings.banks))
+                .unwrap_or_default();
+            let custom_map = layout == banks::Layout::Custom;
+            let learn = self.transport.pads.learning();
+            let route = if learn || custom_map {
+                self.transport
+                    .pads
+                    .route(&bindings.pads, &live.name, custom, key, event)
+            } else {
+                pads::Route::Default
+            };
+            let mut action = match route {
+                pads::Route::Run(a) => Some(a),
+                pads::Route::Consume => {
+                    self.state.receive(&self.profile, data);
+                    return;
+                }
+                pads::Route::Default => None,
+            };
+            let learned = self.transport.midi.has_mapping(&live.name, key);
+            if custom_map
+                && action.is_none()
+                && !learned
+                && self.session.soundpad.midi(&live.name, custom, key, event)
+            {
+                self.state.receive(&self.profile, data);
+                return;
+            }
+            if action.is_none() && (!custom_map || !learned) {
+                action =
+                    bindings
+                        .banks
+                        .preset(key, &self.profile, custom, self.session.soundpad.page());
+            }
+            if let Some(a) = action {
+                let repeated = matches!(key,Key::Note(c,n) if self.state.held.contains(&(c,n)) && !(custom && c==9 && zoom::pad(n).is_some()));
+                self.state.receive(&self.profile, data);
+                if !repeated && matches!(event, Event::Press | Event::Absolute(1.., _)) {
+                    self.button_action(a);
+                }
+                return;
+            }
+            if custom_map
+                && let Some(action) = self.transport.midi.intercept(&live.name, key, event)
+            {
+                self.learned(action);
+                return;
+            }
+            if !custom_map
+                && let Key::Note(c, n) = key
+                && event == Event::Press
+                && !self.state.held.contains(&(c, n))
+                && group == Some(banks::Group::Transport)
+            {
+                if let Some((_, name)) = zoom::TRANSPORT.iter().enumerate().find(|(i, _)| {
+                    self.profile
+                        .panel
+                        .as_ref()
+                        .is_some_and(|panel| panel.rows[1].0 as usize + *i == n as usize)
+                }) {
+                    self.transport.media(bindings, name);
+                }
+                self.state.receive(&self.profile, data);
+                return;
+            }
         }
         if let Source::Device(Some(live)) = &self.source
             && live.feedback.as_ref().is_some_and(zoom::Feedback::custom)
             && let Some((Key::Note(ch, n), event)) = midi::decode(data)
             && let Some(index) = zoom::mute_target(ch, n, self.mix.channel_count())
         {
-            if matches!(event, Event::Press) && !self.state.held.contains(&(ch, n)) {
+            if matches!(event, Event::Press) && (ch == 9 || !self.state.held.contains(&(ch, n))) {
                 self.mix.mute(index);
             }
             self.state.receive(&self.profile, data);
@@ -353,8 +538,11 @@ impl App {
         let mut arrow = None;
         if let Some((Key::Note(ch, n), Event::Press)) = midi::decode(data)
             && !self.state.held.contains(&(ch, n))
-            && matches!(self.source, Source::Device(Some(_)))
             && self.profile.panel.is_some()
+            && matches!(self.source, Source::Device(Some(_)))
+            && banks::Group::from_key(Key::Note(ch, n), &self.profile, false).is_none_or(|g| {
+                *g.layout(&mut self.session.prefs.bindings.banks) == banks::Layout::Custom
+            })
             && self
                 .transport
                 .press(&mut self.session.prefs.bindings, ch, n)
@@ -393,21 +581,34 @@ impl App {
                 input::Action::Media(label) => {
                     self.transport.media(&self.session.prefs.bindings, label)
                 }
-                input::Action::Mute(i) if matches!(mode, Mode::Mix | Mode::Effects | Mode::Io) => {
+                input::Action::Mute(i)
+                    if matches!(
+                        mode,
+                        Mode::Mix | Mode::Effects | Mode::Io | Mode::Soundpad | Mode::Bindings
+                    ) =>
+                {
                     toggle = Some(i)
                 }
                 input::Action::Nudge(i, v)
-                    if i < self.mix.channel_count()
-                        && matches!(mode, Mode::Mix | Mode::Effects | Mode::Io) =>
+                    if i + offset < self.mix.channel_count()
+                        && matches!(
+                            mode,
+                            Mode::Mix | Mode::Effects | Mode::Io | Mode::Soundpad | Mode::Bindings
+                        ) =>
                 {
+                    let i = i + offset;
                     if let Some(ch) = self.mix.strips.get(i) {
                         self.mix.pan(i, ch.pan + v)
                     }
                 }
                 input::Action::Pan(i, v)
-                    if i < self.mix.channel_count()
-                        && matches!(mode, Mode::Mix | Mode::Effects | Mode::Io) =>
+                    if i + offset < self.mix.channel_count()
+                        && matches!(
+                            mode,
+                            Mode::Mix | Mode::Effects | Mode::Io | Mode::Soundpad | Mode::Bindings
+                        ) =>
                 {
+                    let i = i + offset;
                     if let Some(ch) = self.mix.strips.get(i)
                         && ch.stereo
                         && !ch.ids.is_empty()
@@ -423,7 +624,7 @@ impl App {
             Mode::Eq => eq::receive(&mut self.state, &mut self.eq, &self.profile, data),
             Mode::Mic => eq::receive(&mut self.state, &mut self.mic, &self.profile, data),
 
-            Mode::Mix | Mode::Effects | Mode::Io => {
+            Mode::Mix | Mode::Effects | Mode::Io | Mode::Soundpad | Mode::Bindings => {
                 let wheel = self.state.wheel;
                 let before = self.state.values.clone();
                 self.state.receive(&self.profile, data);
@@ -435,7 +636,11 @@ impl App {
                 }
                 for (i, &v) in self.state.values.iter().enumerate() {
                     let master = self.profile.extra.master == Some(i);
-                    let dest = if master { self.mix.strips.len() - 1 } else { i };
+                    let dest = if master {
+                        self.mix.strips.len() - 1
+                    } else {
+                        offset + i
+                    };
                     if (master || dest < self.mix.channel_count())
                         && before[i] != v
                         && let Some(t) = eq::position(v)
@@ -452,7 +657,7 @@ impl App {
                             .volume(dest, scale::level(t, master), Some(ch.level), false);
                     }
                 }
-                if let Some(i) = toggle
+                if let Some(i) = toggle.map(|i| i + offset)
                     && i < self.mix.channel_count()
                 {
                     self.mix.mute(i);
@@ -461,8 +666,15 @@ impl App {
         }
     }
     fn tick(&mut self, ctx: &egui::Context) {
-        if self.session.unfocused || !self.session.settings_open || self.session.settings_tab != 3 {
-            self.transport.cancel_learn();
+        if self.mode != Mode::Soundpad || self.session.settings_open {
+            self.session.soundpad.cancel_learn();
+        }
+        if self.session.settings_open
+            || self.mode != Mode::Bindings
+            || self.transport.keyboard.open
+            || self.transport.controls
+        {
+            self.transport.pads.cancel();
         }
         let now = Instant::now();
         let mut packets = Vec::new();
@@ -516,11 +728,18 @@ impl App {
             master.key = routes.original().into();
         }
         let midi = self.session.prefs.midi && !self.session.no_midi;
-        if self.session.unfocused || !self.session.settings_open || self.session.settings_tab != 5 {
+        if self.session.settings_open
+            || self.mode != Mode::Bindings
+            || self.transport.keyboard.open
+            || !self.transport.controls
+        {
             self.transport.midi.cancel();
         }
         let changed =
             midi && matches!(self.source, Source::Device(_)) && self.transport.midi.changed();
+        if changed || !midi {
+            self.state.reconnect = None;
+        }
         if changed {
             self.next = now;
         }
@@ -528,6 +747,9 @@ impl App {
             && let Source::Device(l) = &mut self.source
             && l.take().is_some()
         {
+            self.transport.pads.disconnect();
+            self.session.soundpad.disconnect();
+            self.transport.midi.disconnected();
             self.state = Monitor::new(&self.profile);
             self.reset_pickup();
         }
@@ -542,24 +764,68 @@ impl App {
             }
             Source::Device(live) => {
                 if now >= self.next {
-                    self.next = now + Duration::from_secs(2);
-                    if live.as_ref().is_some_and(|l| !l.present()) {
+                    self.next = now + Duration::from_secs(if live.is_some() { 1 } else { 2 });
+                    if let Some(lost) = live.as_ref().filter(|l| !l.present()) {
+                        let name = input::stable(&lost.name).to_owned();
                         *live = None;
+                        self.transport.pads.disconnect();
                         self.transport.midi.disconnected();
+                        self.session.soundpad.disconnect();
                         self.state = Monitor::new(&self.profile);
+                        self.state.reconnect = Some((name, now + Duration::from_secs(10)));
                         self.eq.picked.fill(false);
                         self.mic.picked.fill(false);
                         self.mix.reset();
                     }
                     if midi && live.is_none() {
-                        match input::Live::connect(ctx.clone(), self.transport.midi.port()) {
+                        // Give a resetting controller time to return before auto-selecting another.
+                        let returning = self
+                            .state
+                            .reconnect
+                            .as_ref()
+                            .filter(|(_, until)| now < *until);
+                        if returning.is_some() {
+                            self.next = now + Duration::from_millis(400);
+                        }
+                        let selected = self
+                            .transport
+                            .midi
+                            .port()
+                            .or_else(|| returning.map(|(name, _)| name.as_str()));
+                        match input::Live::connect(ctx.clone(), selected) {
                             Ok((l, profile)) => {
+                                self.status = if self
+                                    .state
+                                    .reconnect
+                                    .as_ref()
+                                    .is_some_and(|(name, _)| name == input::stable(&l.name))
+                                {
+                                    format!(
+                                        "{} · {}",
+                                        profile.name,
+                                        i18n::t("MIDI reconnected", "MIDI снова подключён")
+                                    )
+                                } else {
+                                    l.name.clone()
+                                };
                                 self.profile = profile;
                                 self.state = Monitor::new(&self.profile);
-                                self.status = l.name.clone();
                                 *live = Some(Box::new(l));
                             }
-                            Err(e) => self.status = e,
+                            Err(e) => {
+                                self.status = if self.state.reconnect.is_some() {
+                                    format!(
+                                        "{} · {}",
+                                        self.profile.name,
+                                        i18n::t(
+                                            "MIDI disconnected · Reconnecting…",
+                                            "Связь MIDI потеряна · Переподключение…"
+                                        )
+                                    )
+                                } else {
+                                    e
+                                }
+                            }
                         }
                     }
                 }
@@ -568,6 +834,7 @@ impl App {
                 }
             }
         }
+        self.set_fader_page(self.fader_page());
         for data in packets {
             self.receive(&data);
         }
@@ -576,10 +843,23 @@ impl App {
             || (self.session.settings_open && self.session.settings_tab == 1);
         if matches!(self.source, Source::Device(_)) {
             self.mix.tick(inputs);
+            let offset = self.fader_page() * self.bank_width();
+            let sound_keys = if self.soundpad_active() {
+                self.soundpad_keys().map(|keys| !keys.is_empty())
+            } else {
+                [false; soundpad::SLOTS]
+            };
             if let Source::Device(Some(live)) = &mut self.source
                 && let Some(feedback) = &mut live.feedback
             {
-                feedback.sync(&live.name, &self.mix);
+                feedback.sync(
+                    &live.name,
+                    &self.mix,
+                    &self.session.soundpad,
+                    &self.session.prefs.bindings,
+                    offset,
+                    sound_keys,
+                );
             }
             ctx.request_repaint_after(Duration::from_millis(60));
         }
@@ -683,6 +963,34 @@ impl App {
         }
     }
     fn sync_audio(&mut self, ctx: &egui::Context) {
+        let sink = &self.session.prefs.monitor_sink;
+        let monitor = if !sink.is_empty() {
+            self.mix
+                .sinks
+                .iter()
+                .find(|c| &c.key == sink && routing::external(&c.key))
+                .map(|c| c.key.as_str())
+        } else {
+            Some(
+                self.output
+                    .as_ref()
+                    .and_then(|o| o.routes.as_ref())
+                    .map(|r| r.original())
+                    .or_else(|| self.mix.strips.last().map(|ch| ch.key.as_str()))
+                    .filter(|k| routing::external(k))
+                    .unwrap_or(""),
+            )
+        };
+        if matches!(self.source, Source::Device(_))
+            && let Some(error) = self.session.soundpad.tick(
+                self.mic_output.as_mut(),
+                self.mic.settings.muted,
+                monitor,
+                ctx,
+            )
+        {
+            self.session.notices.error(error);
+        }
         self.save_session(false);
         if matches!(self.source, Source::Device(_)) {
             self.sync_matrix();
@@ -713,7 +1021,9 @@ impl App {
             }
         }
         if let Some(output) = &mut self.mic_output {
-            if let Err(e) = output.update_channel(&self.mic.settings, self.session.mic_channel) {
+            let overlay = self.session.soundpad.voice(&self.mic.settings);
+            let active = overlay.as_ref().unwrap_or(&self.mic.settings);
+            if let Err(e) = output.update_channel(active, self.session.mic_channel) {
                 self.error = e;
                 self.session.preview.stop();
                 self.mic_output = None;
@@ -726,7 +1036,7 @@ impl App {
                     self.error = format!("Default microphone · {e}");
                     self.session.next_default_mic = now + Duration::from_secs(1);
                 }
-                ctx.request_repaint_after(output.refresh_delay(&self.mic.settings));
+                ctx.request_repaint_after(output.refresh_delay(active));
             }
         }
         if let Some(output) = &mut self.output {
@@ -817,6 +1127,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Some("--jack-worker") => return jack::run(),
         Some("--purge-user-data") => return Ok(runtime::clear_profiles()?),
+        Some("--action") => {
+            let id = std::env::args().nth(2).ok_or("Missing action ID")?;
+            if !keyboard::valid_id(&id) || !runtime::forward(&format!("action:{id}"))? {
+                return Err("Invalid action ID or FaderQ is not running".into());
+            }
+            return Ok(());
+        }
         Some("--quit") => {
             runtime::quit()?;
             return Ok(());
@@ -829,6 +1146,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             if runtime::forward(command)? {
                 return Ok(());
+            }
+            if std::env::var_os("FADERQ_ENGINE").is_none() {
+                return Ok(runtime::supervise(no_midi)?);
             }
         }
         _ => (),
@@ -850,7 +1170,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None | Some("--no-midi" | "--background") => Source::Device(None),
         _ => {
             eprintln!(
-                "faderq [--no-midi | --demo | --mixer | --mic | --effects | --background | --quit | --purge-user-data]"
+                "faderq [--no-midi | --demo | --mixer | --mic | --effects | --background | --action ID | --quit | --purge-user-data]"
             );
             return Ok(());
         }
@@ -889,7 +1209,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     app.session.no_midi = no_midi;
     if matches!(app.source, Source::Device(_)) {
+        app.session.soundpad.init();
         app.session.notices.start();
+        if std::env::var_os("FADERQ_RECOVERED").is_some() {
+            app.session.notices.info(i18n::t(
+                "FaderQ restarted after an unexpected exit",
+                "FaderQ восстановлен после аварийного завершения",
+            ));
+        }
     }
 
     let engine = std::rc::Rc::new(std::cell::RefCell::new(runtime::Engine::new(

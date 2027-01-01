@@ -7,8 +7,8 @@ use crate::{
 };
 use eframe::egui::*;
 
-fn presets(mic: bool) -> [(&'static str, Fx); 6] {
-    let dry = Fx::default();
+fn presets(mic: bool, current: Fx) -> [(&'static str, Fx); 6] {
+    let dry = with_input_levels(Fx::default(), mic, current);
     let room = Fx {
         highpass: if mic { 75. } else { 30. },
         reverb: 12.,
@@ -76,8 +76,17 @@ fn presets(mic: bool) -> [(&'static str, Fx); 6] {
     ]
 }
 
+// Input levels belong to the microphone, including when recalling Custom.
+fn with_input_levels(mut fx: Fx, mic: bool, current: Fx) -> Fx {
+    if mic {
+        fx.mic_gain = current.mic_gain;
+        fx.auto_level = current.auto_level;
+    }
+    fx
+}
+
 pub(crate) fn select_preset(eq: &mut Eq, mic: bool, index: Option<usize>) {
-    let options = presets(mic);
+    let options = presets(mic, eq.settings.fx);
     let factory = options.iter().any(|(_, fx)| *fx == eq.settings.fx);
     if let Some(i) = index {
         if !factory {
@@ -85,7 +94,7 @@ pub(crate) fn select_preset(eq: &mut Eq, mic: bool, index: Option<usize>) {
         }
         eq.settings.fx = options[i].1;
     } else if factory && let Some(fx) = eq.custom.fx {
-        eq.settings.fx = fx;
+        eq.settings.fx = with_input_levels(fx, mic, eq.settings.fx);
     }
 }
 
@@ -117,7 +126,12 @@ impl Stage {
 
     fn active(self, f: &Fx, mic: bool) -> bool {
         match self {
-            Filters => f.highpass > 0. || f.lowpass < 20000. || (mic && f.denoise > 0.),
+            Filters => {
+                f.highpass > 0.
+                    || f.lowpass < 20000.
+                    || (mic
+                        && (f.denoise > 0. || f.declick > 0. || f.auto_level || f.mic_gain != 100.))
+            }
             Expander => f.exp_ratio > 1.,
             Compressor => f.ratio > 1. || f.makeup != 0.,
             Imaging => f.stereo_width != 100. || f.mono_bass > 0.,
@@ -133,6 +147,9 @@ impl Stage {
                 f.highpass = d.highpass;
                 f.lowpass = d.lowpass;
                 f.denoise = d.denoise;
+                f.auto_level = d.auto_level;
+                f.declick = d.declick;
+                f.mic_gain = d.mic_gain;
             }
             Expander => {
                 f.exp_threshold = d.exp_threshold;
@@ -403,6 +420,14 @@ fn frequency(
     }
 }
 
+pub(crate) fn pad_curve(p: &Painter, r: Rect, s: f32, stage: usize, mut fx: Fx) {
+    match STAGES[stage] {
+        Filters => frequency(p, r, s, &mut fx, false, None, None),
+        Reverb => envelope(p, r, s, &mut fx, None),
+        stage => dynamics(p, r, s, stage, &mut fx, None),
+    }
+}
+
 fn envelope(p: &Painter, r: Rect, s: f32, f: &mut Fx, pointer: Option<Pos2>) {
     let pal = palette(p.ctx());
     if let Some(pt) = pointer {
@@ -552,7 +577,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         s,
     )
     .then_some(Some(0));
-    let presets = presets(mic);
+    let presets = presets(mic, eq.settings.fx);
     let current = presets.iter().position(|(_, fx)| *fx == eq.settings.fx);
     let menu = rect(376., 0., 182.);
     let mut child = ui.new_child(UiBuilder::new().max_rect(menu));
@@ -796,7 +821,8 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         FontId::proportional(13. * s),
         pal.muted,
     );
-    let step = ((h - 315.) / 4.).clamp(38., 72.);
+    let intervals = if mic && module == Filters { 5. } else { 4. };
+    let step = ((h - 315.) / intervals).clamp(38., 72.);
     text(split - 358., 125., tr("Total reduction", "Ослабление"));
     let bar = Rect::from_min_size(at(split - 242., 121.), vec2(144., 8.) * s);
     p.rect_filled(bar, 1., pal.line);
@@ -927,21 +953,36 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
                     (0., 100., 0.),
                     " %",
                 );
-                text(
-                    col,
-                    214. + step * 3.,
-                    if f.denoise > 0. {
-                        tr(
-                            "RNNoise enabled   /   30 ms latency at 48 kHz",
-                            "RNNoise включён   /   Задержка 30 мс при 48 кГц",
-                        )
-                    } else {
-                        tr(
-                            "RNNoise off   /   Increase to suppress background noise",
-                            "RNNoise выключен   /   Увеличьте значение для подавления шума",
-                        )
-                    },
+                field(
+                    ui,
+                    3.,
+                    ("De-click", "Щелчки"),
+                    &mut f.declick,
+                    (0., 100., 0.),
+                    " %",
                 );
+                field(
+                    ui,
+                    4.,
+                    ("Gain", "Усиление"),
+                    &mut f.mic_gain,
+                    (100., 400., 100.),
+                    " %",
+                );
+                let y = 214. + step * 5.;
+                crate::console::auto_level_button(
+                    ui,
+                    rect(col, y - 16.5, 132.),
+                    s,
+                    &mut f.auto_level,
+                );
+                if f.denoise > 0. || f.declick > 0. || f.auto_level {
+                    text(
+                        col + 150.,
+                        y,
+                        tr("30 ms latency at 48 kHz", "Задержка 30 мс при 48 кГц"),
+                    );
+                }
             } else {
                 text(
                     col,

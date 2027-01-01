@@ -446,3 +446,45 @@ pub fn blend(a: C, b: C, t: f32) -> C {
     let f = |lo: u8, hi: u8| (lo as f32 + (hi as f32 - lo as f32) * t).round() as u8;
     C::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
 }
+
+#[cfg(target_os = "linux")]
+pub fn segments(ui: &mut Ui, r: Rect, id: Id, labels: &[&str], selected: usize, s: f32) -> usize {
+    let pal = palette(ui.ctx());
+    let width = r.width() / labels.len() as f32;
+    let cell = |i: f32| {
+        Rect::from_min_size(r.min + vec2(i * width, 0.), vec2(width, r.height()))
+            .shrink2(vec2(s, 0.))
+    };
+    let mut next = selected;
+    for (i, title) in labels.iter().enumerate() {
+        let rect = cell(i as f32);
+        let hit = ui
+            .interact(rect, id.with(i), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        if hit.clicked() {
+            next = i;
+        }
+        let color = if i == selected {
+            pal.accent
+        } else if hit.hovered() {
+            pal.fg
+        } else {
+            pal.muted
+        };
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            title,
+            FontId::proportional(14. * s),
+            color,
+        );
+    }
+    let x = transition(ui.ctx(), id.with("position"), next as f32, 0.16);
+    ui.painter().rect_stroke(
+        cell(x),
+        6. * s,
+        Stroke::new(s, pal.accent),
+        StrokeKind::Inside,
+    );
+    next
+}
