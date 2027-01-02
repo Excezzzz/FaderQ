@@ -88,7 +88,7 @@ While Soundpad is focused, available controller buttons trigger slots on the vis
 
 ## Updates and removal
 
-Check for updates in Settings. Closing the window normally leaves FaderQ running in the tray. Choose **Quit** before removing the app so it can restore audio routes. On Linux, use **Settings → Profiles → Clear local data** first if you also want to remove profiles, MIDI mappings and the login entry. Remove the package with the system package manager. On Windows, use **Settings → Apps → Installed apps → FaderQ → Uninstall**. For a portable copy, delete the extracted folder after quitting.
+FaderQ checks GitHub at startup and every five minutes while running. Open notifications or restore the window to refresh after 90 seconds. You can also check manually in Settings. Installation requires confirmation. Closing the window normally leaves FaderQ running in the tray. Choose **Quit** before removing the app so it can restore audio routes. On Linux, use **Settings → Profiles → Clear local data** first if you also want to remove profiles, MIDI mappings and the login entry. Remove the package with the system package manager. On Windows, use **Settings → Apps → Installed apps → FaderQ → Uninstall**. For a portable copy, delete the extracted folder after quitting.
 
 ## Build
 

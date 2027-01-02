@@ -173,6 +173,9 @@ fn fetch(url: &str, download: bool, limit: u64, out: &mut impl Write) -> Result<
         "--max-redirs",
         if download { "4" } else { "0" },
     ]);
+    if !download {
+        curl.args(["--header", "Cache-Control: no-cache"]);
+    }
     let mut child = curl
         .arg("--url")
         .arg(url)

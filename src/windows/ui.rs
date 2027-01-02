@@ -111,7 +111,10 @@ impl App {
         }
         while let Some(action) = self.tray.as_ref().ok().and_then(Tray::poll) {
             match action {
-                Action::Show => Self::show_window(ctx),
+                Action::Show => {
+                    self.notices.resume_checks();
+                    Self::show_window(ctx)
+                }
                 Action::Hotkey(chord) => self.hotkey(ctx, snapshot, chord),
                 Action::Quit => {
                     self.quitting = true;

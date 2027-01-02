@@ -269,6 +269,9 @@ pub struct Center {
     active: VecDeque<Instant>,
     pending_update: bool,
     next_check: Option<Instant>,
+    last_check: Option<Instant>,
+    failures: u8,
+    focused: bool,
     bell_rect: Option<Rect>,
     sidebar_edge: f32,
     work: Option<Work>,
@@ -290,9 +293,35 @@ impl Center {
     pub fn start(&mut self) {
         self.check(false);
     }
+    fn schedule(&mut self, now: Instant, success: bool) {
+        self.last_check = Some(now);
+        self.failures = if success {
+            0
+        } else {
+            self.failures.saturating_add(1)
+        };
+        let seconds = match self.failures {
+            0 => 300,
+            1 => 90,
+            2 => 180,
+            3 => 300,
+            _ => 600,
+        };
+        self.next_check = Some(now + Duration::from_secs(seconds));
+    }
+    pub fn resume_checks(&mut self) {
+        if self.work.is_none()
+            && self.failures == 0
+            && self
+                .last_check
+                .is_some_and(|at| at.elapsed() >= Duration::from_secs(90))
+        {
+            self.next_check = Some(Instant::now());
+        }
+    }
     fn check(&mut self, manual: bool) {
         if self.work.is_none() {
-            self.next_check = Some(Instant::now() + Duration::from_secs(6 * 3600));
+            self.next_check = None;
             self.work = Some(Work::Check(std::thread::spawn(updater::check), manual));
         }
     }
@@ -413,7 +442,15 @@ impl Center {
             self.check(false);
         }
         let done = match &self.work {
-            None => return,
+            None => {
+                if let Some(at) = self.next_check
+                    && self.prompt.is_none()
+                    && self.restart.is_none()
+                {
+                    ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
+                }
+                return;
+            }
             Some(Work::Check(j, _)) => j.is_finished(),
             Some(Work::Install(j)) => j.is_finished(),
         };
@@ -423,38 +460,43 @@ impl Center {
         }
         let failed = |_| t("Update worker stopped", "Служба обновлений остановлена").to_owned();
         match self.work.take().unwrap() {
-            Work::Check(j, manual) => match j.join().map_err(failed).and_then(|v| v) {
-                Ok(r) => {
-                    self.pending_update = r.as_ref().is_some_and(|new| {
-                        manual
-                            || self.pending_update
-                            || self
-                                .release
-                                .as_ref()
-                                .is_none_or(|old| old.version != new.version)
-                    });
-                    self.release = r;
-                    if manual && self.release.is_none() {
-                        self.info(t(
-                            "FaderQ is up to date",
-                            "Установлена последняя версия FaderQ",
-                        ))
+            Work::Check(j, manual) => {
+                let result = j.join().map_err(failed).and_then(|v| v);
+                self.schedule(Instant::now(), result.is_ok());
+                ctx.request_repaint();
+                match result {
+                    Ok(r) => {
+                        self.pending_update = r.as_ref().is_some_and(|new| {
+                            manual
+                                || self.pending_update
+                                || self
+                                    .release
+                                    .as_ref()
+                                    .is_none_or(|old| old.version != new.version)
+                        });
+                        self.release = r;
+                        if manual && self.release.is_none() {
+                            self.info(t(
+                                "FaderQ is up to date",
+                                "Установлена последняя версия FaderQ",
+                            ))
+                        }
                     }
+                    Err(_) if !manual && self.failures > 1 => {}
+                    Err(e) if e == "GitHub request failed or exceeded its size limit." => self
+                        .warning(t(
+                            "Couldn’t check GitHub for updates.",
+                            "Не удалось проверить обновления на GitHub.",
+                        )),
+                    Err(e) => self.warning(crate::i18n::diagnostic(format!(
+                        "{} · {e}",
+                        t(
+                            "Cannot check for updates",
+                            "Не удалось проверить обновления"
+                        )
+                    ))),
                 }
-                Err(e) if e == "GitHub request failed or exceeded its size limit." => {
-                    self.warning(t(
-                        "Couldn’t check GitHub for updates.",
-                        "Не удалось проверить обновления на GitHub.",
-                    ))
-                }
-                Err(e) => self.warning(crate::i18n::diagnostic(format!(
-                    "{} · {e}",
-                    t(
-                        "Cannot check for updates",
-                        "Не удалось проверить обновления"
-                    )
-                ))),
-            },
+            }
             Work::Install(j) => match j.join().map_err(failed).and_then(|v| v) {
                 Ok(result) => {
                     self.release = None;
@@ -481,6 +523,9 @@ impl Center {
     }
     fn toggle(&mut self) {
         self.open = !self.open;
+        if self.open {
+            self.resume_checks();
+        }
         self.unread = false;
         self.active.clear();
         self.prompt = None;
@@ -624,6 +669,11 @@ impl Center {
         }
     }
     pub fn show(&mut self, ctx: &Context) -> bool {
+        let focused = ctx.input(|i| i.focused);
+        if focused && !self.focused {
+            self.resume_checks();
+        }
+        self.focused = focused;
         let bell = self.bell_rect.take();
         self.poll(ctx);
         if self.restart.is_some() {

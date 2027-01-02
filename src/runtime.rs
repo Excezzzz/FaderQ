@@ -345,6 +345,7 @@ impl Engine {
         if !show {
             return;
         }
+        self.app.session.notices.resume_checks();
         self.background = false;
         if let Some(ctx) = &self.viewport {
             // winit cannot focus or unminimize a Wayland surface. Replace the
