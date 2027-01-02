@@ -717,6 +717,20 @@ impl Center {
         let width = (screen.width() * 0.30)
             .clamp(314., 382.)
             .min(screen.right() - edge);
+        // Own the press until release, even if dismissal finishes mid-gesture.
+        // Leave the sidebar live so navigation and the bell still work directly.
+        if self.open {
+            let workspace = screen.with_min_x(edge);
+            Area::new(Id::new("notice-backdrop"))
+                .order(Order::Middle)
+                .fixed_pos(workspace.min)
+                .movable(false)
+                .constrain(false)
+                .default_size(workspace.size())
+                .show(ctx, |ui| {
+                    ui.allocate_exact_size(workspace.size(), Sense::click_and_drag());
+                });
+        }
         let visible = Rect::from_min_size(
             pos2(edge, screen.top()),
             vec2(width * reveal, screen.height()),

@@ -205,6 +205,147 @@ fn install(ctx: &Context, t: f32, rgb: [u8; 3]) {
 }
 
 use eframe::egui::*;
+pub fn mute_button(ui: &mut Ui, area: Rect, id: Id, muted: bool, s: f32) -> Response {
+    let pal = palette(ui.ctx());
+    let hit = ui
+        .interact(area, id, Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let focus = hit.hovered() || hit.has_focus();
+    let label = if muted { "Muted" } else { "Mute" };
+    let hint = if muted {
+        crate::i18n::t("Unmute", "Включить звук")
+    } else {
+        crate::i18n::t("Mute", "Выключить звук")
+    };
+    hit.widget_info(|| WidgetInfo::selected(WidgetType::Button, ui.is_enabled(), muted, hint));
+    let red = C::from_rgb(240, 91, 85);
+    let fill = if muted {
+        red
+    } else if focus {
+        pal.hover
+    } else {
+        pal.surface
+    };
+    let edge = if hit.has_focus() {
+        pal.accent
+    } else if muted {
+        red
+    } else if focus {
+        pal.muted
+    } else {
+        pal.line
+    };
+    let p = ui.painter();
+    p.rect(
+        area,
+        5. * s,
+        fill,
+        Stroke::new(1_f32, edge),
+        StrokeKind::Inside,
+    );
+    p.text(
+        area.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(14. * s),
+        if muted { C::BLACK } else { pal.fg },
+    );
+    hit.on_hover_text(hint)
+}
+
+// The normalized origin can be zero, the pan center or a processor's neutral value.
+pub fn rail(ui: &Ui, track: Rect, hit: &Response, value: f32, origin: f32, s: f32) {
+    let pal = palette(ui.ctx());
+    let p = ui.painter();
+    let y = track.center().y;
+    let x = |t: f32| lerp(track.x_range(), t.clamp(0., 1.));
+    let base = x(origin);
+    let tip = x(glide(
+        ui.ctx(),
+        hit.id,
+        value,
+        hit.dragged() || hit.clicked(),
+    ));
+    let hot = hit.hovered() || hit.dragged() || hit.has_focus();
+    p.hline(track.x_range(), y, Stroke::new(2. * s, pal.track));
+    p.hline(
+        base.min(tip)..=base.max(tip),
+        y,
+        Stroke::new(2. * s, pal.accent),
+    );
+    if origin > 0. && origin < 1. {
+        p.vline(base, y - 4. * s..=y + 4. * s, Stroke::new(s, pal.muted));
+    }
+    p.circle_filled(pos2(tip, y), 4.5 * s, if hot { pal.accent } else { pal.fg });
+}
+
+pub fn percent(
+    ui: &mut Ui,
+    r: Rect,
+    s: f32,
+    title: &str,
+    v: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    reset: f32,
+) {
+    let pal = palette(ui.ctx());
+    let id = ui.id().with(title);
+    let label = ui
+        .painter()
+        .layout_no_wrap(title.into(), FontId::proportional(14. * s), pal.muted);
+    let number = Rect::from_center_size(r.right_center() - vec2(33. * s, 0.), vec2(66., 28.) * s);
+    let label_width = label.size().x.min((r.width() - 143. * s).max(0.));
+    let title_area = r.with_max_x(r.left() + label_width);
+    ui.painter().with_clip_rect(title_area).galley(
+        r.left_center() - vec2(0., label.size().y / 2.),
+        label,
+        pal.muted,
+    );
+    let track = r
+        .with_min_x(title_area.right() + 14. * s)
+        .with_max_x(number.left() - 14. * s);
+    let hit = ui
+        .interact(track.expand2(vec2(5. * s, 0.)), id, Sense::click_and_drag())
+        .on_hover_cursor(CursorIcon::ResizeHorizontal);
+    if hit.double_clicked() {
+        *v = reset;
+    } else if (hit.clicked() || hit.dragged())
+        && let Some(pt) = hit.interact_pointer_pos()
+    {
+        *v = remap_clamp(pt.x, track.x_range(), range.clone()).round();
+    } else if hit.has_focus() {
+        let dir = ui.input_mut(|i| {
+            i.consume_key(Modifiers::NONE, Key::ArrowRight) as i32
+                - i.consume_key(Modifiers::NONE, Key::ArrowLeft) as i32
+        });
+        if dir != 0 {
+            *v = (*v + dir as f32).clamp(*range.start(), *range.end());
+        }
+    }
+    let mut numeric = ui.new_child(
+        UiBuilder::new()
+            .id_salt(id)
+            .max_rect(number)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    numeric.style_mut().override_font_id = Some(FontId::monospace(13. * s));
+    numeric.add_sized(
+        number.size(),
+        DragValue::new(v)
+            .speed(1.)
+            .range(range.clone())
+            .fixed_decimals(0)
+            .suffix("%"),
+    );
+    hit.widget_info(|| WidgetInfo::slider(ui.is_enabled(), *v as f64, title));
+    rail(ui, track, &hit, remap_clamp(*v, range, 0.0..=1.), 0., s);
+    hit.on_hover_text(format!(
+        "{} · {} {reset:.0}%",
+        title,
+        crate::i18n::t("Double-click to reset to", "Двойной щелчок для сброса до")
+    ));
+}
+
 pub fn button(ui: &mut Ui, r: Rect, title: &str, active: bool, s: f32) -> Response {
     let pal = crate::theme::palette(ui.ctx());
     let resp = ui
@@ -223,9 +364,9 @@ pub fn button(ui: &mut Ui, r: Rect, title: &str, active: bool, s: f32) -> Respon
         resp.is_pointer_button_down_on(),
         0.075,
     );
-    let fill = crate::theme::blend(pal.bg, pal.hover, hover);
+    let fill = crate::theme::blend(pal.surface, pal.hover, hover);
     let r = r.shrink2(r.size() * (0.02 * press));
-    ui.painter().rect_filled(r, 4. * s, fill);
+    ui.painter().rect_filled(r, 5. * s, fill);
     if resp.has_focus() || lit > 0. {
         ui.painter().rect_stroke(
             r,

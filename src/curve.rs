@@ -586,15 +586,7 @@ fn editor(ui: &mut Ui, r: Rect, eq: &mut Eq, s: f32, fine: bool) {
                 eq.picked[i] = false;
             }
         }
-        let x = lerp(track.x_range(), t);
-        let start = if j == 1 {
-            track.center().x
-        } else {
-            track.left()
-        };
-        p.hline(track.x_range(), y, Stroke::new(2. * s, pal.line));
-        p.hline(start.min(x)..=start.max(x), y, Stroke::new(2. * s, pal.fg));
-        p.circle_filled(pos2(x, y), 5. * s, if resp.hovered() { c } else { pal.fg });
+        crate::theme::rail(ui, track, &resp, t, if j == 1 { 0.5 } else { 0. }, s);
         let mut child = ui.new_child(
             UiBuilder::new()
                 .id_salt((controls, j))

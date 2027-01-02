@@ -132,7 +132,11 @@ fn level(ui: &mut Ui, r: Rect, s: f32, title: &str, v: &mut f32, default: f32, d
     let line = r.bottom() - 14. * s;
     let x = r.x_range().shrink(6. * s);
     let resp = ui
-        .interact(r, ui.id().with(title), Sense::click_and_drag())
+        .interact(
+            r.with_min_y(line - 12. * s),
+            ui.id().with(title),
+            Sense::click_and_drag(),
+        )
         .on_hover_cursor(CursorIcon::ResizeHorizontal);
     let range = if depth { 0.0..=100. } else { -60.0..=0. };
     if resp.double_clicked() {
@@ -142,7 +146,7 @@ fn level(ui: &mut Ui, r: Rect, s: f32, title: &str, v: &mut f32, default: f32, d
     {
         *v = remap_clamp(pt.x, x, range.clone()).round();
     }
-    let a = remap_clamp(*v, range, x);
+    let a = remap_clamp(*v, range, 0.0..=1.);
     let p = ui.painter();
     label(
         p,
@@ -165,13 +169,7 @@ fn level(ui: &mut Ui, r: Rect, s: f32, title: &str, v: &mut f32, default: f32, d
         FontId::monospace(13. * s),
         pal.fg,
     );
-    p.hline(x, line, Stroke::new(2. * s, pal.track));
-    p.hline(x.min..=a, line, Stroke::new(2. * s, pal.fg));
-    p.circle_filled(
-        pos2(a, line),
-        5. * s,
-        if resp.hovered() { pal.accent } else { pal.fg },
-    );
+    theme::rail(ui, Rect::from_x_y_ranges(x, line..=line), &resp, a, 0., s);
 }
 impl Board {
     pub fn edit(&mut self, i: usize) {
@@ -968,7 +966,7 @@ impl Board {
                     );
                     let resp = ui
                         .interact(
-                            lane,
+                            lane.with_min_y(lane.bottom() - 24. * s),
                             ui.id().with(("pad-param", i, n)),
                             Sense::click_and_drag(),
                         )
@@ -981,7 +979,7 @@ impl Board {
                     {
                         values[n] = remap_clamp(pt.x, axis, min..=max)
                     }
-                    let x = remap_clamp(values[n], min..=max, axis);
+                    let x = remap_clamp(values[n], min..=max, 0.0..=1.);
                     let p = ui.painter();
                     let y = lane.bottom() - 10. * s;
                     let precision = if max <= 10. { 2 } else { 0 };
@@ -999,9 +997,7 @@ impl Board {
                         FontId::monospace(14. * s),
                         pal.fg,
                     );
-                    p.hline(axis, y, Stroke::new(2. * s, pal.track));
-                    p.hline(axis.min..=x, y, Stroke::new(2. * s, pal.accent));
-                    p.circle_filled(pos2(x, y), 5. * s, pal.fg);
+                    theme::rail(ui, Rect::from_x_y_ranges(axis, y..=y), &resp, x, 0., s);
                 }
                 if values != defaults || pad.params.is_some() {
                     pad.params = Some(values)

@@ -15,8 +15,6 @@ pub enum Icon {
     Previous,
     Next,
     Stop,
-    Speaker,
-    Muted,
     Add,
     Copy,
     Edit,
@@ -115,24 +113,6 @@ pub fn draw(p: &Painter, center: Pos2, icon: Icon, s: f32, color: Color32) {
         Icon::Previous | Icon::Next => {
             let k = if icon == Icon::Next { 1. } else { -1. };
             poly(&[(-3. * k, -6.), (3. * k, 0.), (-3. * k, 6.)]);
-        }
-        Icon::Speaker | Icon::Muted => {
-            path(vec![
-                at(3., 9.),
-                at(7., 9.),
-                at(12., 5.),
-                at(12., 19.),
-                at(7., 15.),
-                at(3., 15.),
-                at(3., 9.),
-            ]);
-            if icon == Icon::Muted {
-                line(at(16., 9.), at(22., 15.));
-                line(at(16., 15.), at(22., 9.));
-            } else {
-                arc(12., 12., 5., -45., 45.);
-                arc(12., 12., 9., -45., 45.);
-            }
         }
         Icon::Stop => {
             p.rect_filled(
@@ -434,7 +414,7 @@ pub(crate) fn toggle_icon(
         rect.center(),
         icon,
         0.88 * s,
-        if icon == Icon::Muted || ((active || on) && icon == Icon::Remove) {
+        if (active || on) && icon == Icon::Remove {
             Color32::from_rgb(234, 87, 88)
         } else if on || active {
             pal.accent

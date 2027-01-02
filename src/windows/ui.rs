@@ -249,14 +249,22 @@ impl App {
                 t("Reduce motion", "Сократить анимацию"),
             )
             .changed();
-        changed |= ui
-            .add_enabled(
-                !prefs.reduced_motion,
-                Slider::new(&mut prefs.motion_speed, 50..=200)
-                    .suffix("%")
-                    .text(t("Animation speed", "Скорость анимации")),
-            )
-            .changed();
+        ui.add_enabled_ui(!prefs.reduced_motion, |ui| {
+            let (r, _) =
+                ui.allocate_exact_size(vec2(ui.available_width().min(460.), 32.), Sense::hover());
+            let mut value = prefs.motion_speed as f32;
+            theme::percent(
+                ui,
+                r,
+                1.,
+                t("Animation speed", "Скорость анимации"),
+                &mut value,
+                50.0..=200.,
+                125.,
+            );
+            changed |= value as u16 != prefs.motion_speed;
+            prefs.motion_speed = value as u16;
+        });
         ui.separator();
         ui.label(RichText::new(t("Mixer", "Микшер")).strong());
         let old_count = prefs.app_strips;
@@ -644,15 +652,7 @@ fn strip(
             controller.select(ch);
             controller.set_pan(ch, value, audio);
         }
-        let y = r.center().y;
-        let color = if response.has_focus() || response.hovered() {
-            c.accent
-        } else {
-            c.fg
-        };
-        p.hline(range, y, Stroke::new(1.5_f32, c.track));
-        p.vline(x, y - 4.0..=y + 4., Stroke::new(1_f32, c.muted));
-        p.circle_filled(pos2(lerp(range, (value + 1.) / 2.), y), 4., color);
+        theme::rail(ui, r.shrink(5.), &response, (value + 1.) * 0.5, 0.5, 1.);
         response.on_hover_text(format!(
             "{} {:+.0}% · {}",
             t("Pan", "Панорама"),
@@ -741,34 +741,7 @@ fn strip(
         ink,
     );
     let mute = Rect::from_center_size(pos2(x, bottom - 16.), vec2(74., 29.));
-    let response = ui
-        .interact(mute, id.with("mute"), Sense::click())
-        .on_hover_cursor(CursorIcon::PointingHand);
-    let (label, fill, text) = if muted {
-        (t("Muted", "Заглушён"), ui.visuals().error_fg_color, c.bg)
-    } else {
-        (
-            t("Mute", "Без звука"),
-            if response.hovered() {
-                c.hover
-            } else {
-                c.surface
-            },
-            c.fg,
-        )
-    };
-    p.rect_filled(mute, 5., fill);
-    if response.has_focus() || response.hovered() {
-        p.rect_stroke(mute, 5., Stroke::new(1_f32, c.accent), StrokeKind::Inside);
-    }
-    p.text(
-        mute.center(),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(13.),
-        text,
-    );
-    if response.clicked() {
+    if theme::mute_button(ui, mute, id.with("mute"), muted, 1.).clicked() {
         controller.set_mute(ch, !muted, audio);
     }
 }

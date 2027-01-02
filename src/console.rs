@@ -58,28 +58,25 @@ pub(crate) fn auto_level_button(ui: &mut Ui, rect: Rect, s: f32, enabled: &mut b
 fn mic_controls(ui: &mut Ui, row: Rect, s: f32, fx: &mut eq::Fx) {
     let toggle = Rect::from_min_size(row.min, vec2(132., 33.) * s);
     auto_level_button(ui, toggle, s, &mut fx.auto_level);
-    let mut controls = ui.new_child(
-        UiBuilder::new()
-            .id_salt("mic-controls")
-            .max_rect(Rect::from_min_max(
-                toggle.right_top() + vec2(18., 0.) * s,
-                row.max,
-            ))
-            .layout(Layout::left_to_right(Align::Center)),
+    let area = row.with_min_x(toggle.right() + 18. * s);
+    let half = (area.width() - 24. * s) * 0.5;
+    crate::theme::percent(
+        ui,
+        area.with_max_x(area.left() + half),
+        s,
+        tr("Gain", "Усиление"),
+        &mut fx.mic_gain,
+        100.0..=400.,
+        100.,
     );
-    controls.spacing_mut().slider_width = (controls.available_width() * 0.26).min(245. * s);
-    controls.label(tr("Gain", "Усиление"));
-    controls.add(
-        Slider::new(&mut fx.mic_gain, 100.0..=400.)
-            .integer()
-            .suffix(" %"),
-    );
-    controls.add_space(16. * s);
-    controls.label(tr("De-click", "Подавление щелчков"));
-    controls.add(
-        Slider::new(&mut fx.declick, 0.0..=100.)
-            .integer()
-            .suffix(" %"),
+    crate::theme::percent(
+        ui,
+        area.with_min_x(area.right() - half),
+        s,
+        tr("De-click", "Антиклик"),
+        &mut fx.declick,
+        0.0..=100.,
+        0.,
     );
 }
 
@@ -187,7 +184,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
     }
     if mute_control(
         ui,
-        Rect::from_min_size(r.right_top() - vec2(299. * s, 0.), Vec2::splat(33. * s)),
+        Rect::from_min_size(r.right_top() - vec2(336. * s, 0.), vec2(78., 33.) * s),
         ui.id().with("eq-mute"),
         eq.settings.muted,
         s,
@@ -212,7 +209,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         app.session.prefs.auto_eq
     };
     if mic && !matches!(app.source, Source::Offline) {
-        let trial = Rect::from_min_size(r.right_top() - vec2(454. * s, 0.), vec2(126., 33.) * s);
+        let trial = Rect::from_min_size(r.right_top() - vec2(473. * s, 0.), vec2(118., 33.) * s);
         if button(
             ui,
             trial,
@@ -1007,13 +1004,7 @@ fn level_label(level: f32) -> String {
 }
 
 fn mute_control(ui: &mut Ui, area: Rect, id: Id, muted: bool, s: f32) -> bool {
-    use crate::icons::{Icon, icon_button};
-    let (icon, hint) = if muted {
-        (Icon::Muted, tr("Unmute", "Включить звук"))
-    } else {
-        (Icon::Speaker, tr("Mute", "Выключить звук"))
-    };
-    icon_button(ui, area, id, icon, hint, s).clicked()
+    crate::theme::mute_button(ui, area, id, muted, s).clicked()
 }
 
 fn mute_button(ui: &mut Ui, mute: Rect, i: usize, muted: bool, s: f32) -> bool {
@@ -1334,24 +1325,7 @@ pub fn mixer(ui: &mut Ui, app: &mut App, s: f32) {
                 pan = Some(if v.abs() < 0.04 { 0. } else { v });
             }
             let v = pan.unwrap_or(c.pan);
-            let display = crate::theme::glide(ui.ctx(), drag.id, v, pan.is_some());
-            let dot = center + vec2(half * display, 0.);
-            p.hline(line.x_range(), center.y, Stroke::new(s, pal.track));
-            p.hline(
-                dot.x.min(center.x)..=dot.x.max(center.x),
-                center.y,
-                Stroke::new(1.5 * s, pal.accent),
-            );
-            p.vline(
-                center.x,
-                center.y - 4. * s..=center.y + 4. * s,
-                Stroke::new(s, pal.muted),
-            );
-            p.circle_filled(
-                dot,
-                4. * s,
-                if drag.hovered() { pal.accent } else { pal.fg },
-            );
+            crate::theme::rail(ui, line, &drag, (v + 1.) * 0.5, 0.5, s);
             for (dx, txt) in [
                 (-half - 12. * s, tr("L", "Л")),
                 (half + 12. * s, tr("R", "П")),

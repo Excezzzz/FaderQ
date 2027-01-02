@@ -155,23 +155,21 @@ fn motion_speed(ui: &mut Ui, s: f32, speed: &mut u16) {
         15. * s,
         pal.fg,
     );
-    let value = theme::glide(ui.ctx(), id, (*speed).clamp(50, 200) as f32, resp.dragged());
-    let x = remap(value, 50.0..=200.0, track.x_range());
-    let y = track.center().y;
-    p.hline(track.x_range(), y, Stroke::new(1.6 * s, pal.track));
-    p.hline(track.left()..=x, y, Stroke::new(1.6 * s, pal.accent));
     for n in 0..=6 {
-        let at = pos2(lerp(track.x_range(), n as f32 / 6.), y);
-        p.circle_filled(at, 2. * s, if at.x <= x { pal.accent } else { pal.track });
+        let x = lerp(track.x_range(), n as f32 / 6.);
+        p.vline(
+            x,
+            track.center().y + 6. * s..=track.center().y + 9. * s,
+            Stroke::new(s, pal.muted),
+        );
     }
-    p.circle_filled(
-        pos2(x, y),
-        5. * s,
-        if resp.has_focus() || resp.hovered() {
-            pal.accent
-        } else {
-            pal.fg
-        },
+    theme::rail(
+        ui,
+        track,
+        &resp,
+        remap(*speed as f32, 50.0..=200.0, 0.0..=1.0),
+        0.,
+        s,
     );
     p.text(
         r.right_center(),

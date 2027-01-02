@@ -91,7 +91,7 @@ fn output_fader(ui: &mut Ui, r: Rect, sink: &crate::mixer::Channel, s: f32) -> O
     let pal = palette(ui.ctx());
     let hit = ui
         .interact(
-            r,
+            r.with_max_x(r.right() - 52. * s),
             ui.id().with(("device-volume", &sink.key)),
             Sense::click_and_drag(),
         )
@@ -107,8 +107,6 @@ fn output_fader(ui: &mut Ui, r: Rect, sink: &crate::mixer::Channel, s: f32) -> O
         None
     };
     let v = value.unwrap_or(sink.level);
-    let x = lerp(track.x_range(), v.clamp(0., 1.));
-    let y = track.center().y;
     let color = if hit.hovered() || drag {
         pal.accent
     } else if sink.muted {
@@ -117,9 +115,7 @@ fn output_fader(ui: &mut Ui, r: Rect, sink: &crate::mixer::Channel, s: f32) -> O
         pal.fg
     };
     let p = ui.painter();
-    p.hline(track.x_range(), y, Stroke::new(2. * s, pal.track));
-    p.hline(track.left()..=x, y, Stroke::new(2. * s, color));
-    p.circle_filled(pos2(x, y), 5. * s, color);
+    crate::theme::rail(ui, track, &hit, v, 0., s);
     p.text(
         r.right_center() - vec2(4. * s, 0.),
         Align2::RIGHT_CENTER,

@@ -893,20 +893,14 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
                 * quantum)
                 .clamp(low, high);
         }
-        let x = |val: f32| lerp(rail.x_range(), (val - low) / (high - low));
-        let value = crate::theme::glide(ui.ctx(), drag.id, *v, drag.dragged());
-        let base = x(init);
-        p.hline(
-            rail.x_range(),
-            rail.center().y,
-            Stroke::new(2. * s, pal.line),
+        crate::theme::rail(
+            ui,
+            rail,
+            &drag,
+            (*v - low) / (high - low),
+            (init - low) / (high - low),
+            s,
         );
-        p.hline(
-            base.min(x(value))..=base.max(x(value)),
-            rail.center().y,
-            Stroke::new(2. * s, pal.accent),
-        );
-        p.circle_filled(pos2(x(value), rail.center().y), 4.5 * s, pal.fg);
         let mut sub = ui.new_child(
             UiBuilder::new()
                 .max_rect(rect(w - 94., y - 14., 94.))
@@ -956,7 +950,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
                 field(
                     ui,
                     3.,
-                    ("De-click", "Щелчки"),
+                    ("De-click", "Антиклик"),
                     &mut f.declick,
                     (0., 100., 0.),
                     " %",
