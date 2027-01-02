@@ -1,5 +1,5 @@
 // The interface language belongs to the installation, not an audio profile.
-use rusqlite::Connection;
+use crate::storage::open as database;
 use std::sync::atomic::{AtomicBool, Ordering};
 static RU: AtomicBool = AtomicBool::new(false);
 static TEMPORARY: AtomicBool = AtomicBool::new(false);
@@ -11,15 +11,6 @@ pub fn t(en: &'static str, russian: &'static str) -> &'static str {
     if ru() { russian } else { en }
 }
 
-fn database() -> Result<Connection, String> {
-    #[cfg(target_os = "linux")]
-    let root = crate::runtime::root().map_err(|e| e.to_string())?;
-    #[cfg(windows)]
-    let root = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA")?);
-    let dir = root.join("FaderQ");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Connection::open(dir.join("sound.db")).map_err(|e| e.to_string())
-}
 pub fn init(temporary: bool) {
     TEMPORARY.store(temporary, Ordering::Relaxed);
     let saved = if temporary {

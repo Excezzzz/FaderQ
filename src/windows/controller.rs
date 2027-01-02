@@ -26,8 +26,7 @@ impl Pickup {
         }
         let last = self.last.replace(position);
         let caught = self.sent.is_some_and(|v| (v - current).abs() < 0.015)
-            || (position - current).abs() < 0.015
-            || last.is_some_and(|old| (old - current) * (position - current) <= 0.);
+            || crate::input::crossed(current, last, position);
         self.sent = caught.then_some(position);
         caught
     }

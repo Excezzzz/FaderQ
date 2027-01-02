@@ -75,18 +75,7 @@ pub enum Action {
     Media(&'static str),
 }
 fn db() -> Result<rusqlite::Connection, String> {
-    #[cfg(windows)]
-    let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(t(
-        "Missing application data folder",
-        "Папка данных приложения не найдена",
-    ))?)
-    .join("FaderQ");
-    #[cfg(not(windows))]
-    let dir = crate::runtime::root()
-        .map_err(|e| e.to_string())?
-        .join("FaderQ");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let conn = rusqlite::Connection::open(dir.join("sound.db")).map_err(|e| e.to_string())?;
+    let conn = crate::storage::open()?;
     conn.execute_batch("CREATE TABLE IF NOT EXISTS midi_learn(id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL)").map_err(|e|e.to_string())?;
     Ok(conn)
 }

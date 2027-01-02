@@ -461,7 +461,7 @@ impl Eq {
     }
     pub fn input(&mut self, i: usize, prev: Option<f32>, value: f32) {
         let target = self.target(i);
-        if self.picked[i] || crossed(target, prev, value) {
+        if self.picked[i] || crate::input::crossed(target, prev, value) {
             self.picked[i] = true;
             self.set(i, value);
         }
@@ -496,8 +496,4 @@ pub fn receive(state: &mut crate::Monitor, eq: &mut Eq, p: &Profile, bytes: &[u8
         b.gain = (b.gain + 0.1 * state.last_step as f32).clamp(-12., 12.);
         eq.picked[eq.selected] = false;
     }
-}
-
-pub fn crossed(target: f32, prev: Option<f32>, value: f32) -> bool {
-    (target - value).abs() <= 0.015 || prev.is_some_and(|p| (target - p) * (target - value) <= 0.)
 }

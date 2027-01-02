@@ -35,7 +35,7 @@ pub fn section(ui: &mut Ui, s: f32, name: &str) {
 }
 pub fn toggle(ui: &mut Ui, s: f32, title: &str, detail: &str, value: &mut bool) -> bool {
     let pal = theme::palette(ui.ctx());
-    let indent = 42. * s;
+    let indent = 40. * s;
     let width = (ui.available_width() - indent).max(1.);
     let help = ui.painter().layout(
         detail.into(),
@@ -49,41 +49,10 @@ pub fn toggle(ui: &mut Ui, s: f32, title: &str, detail: &str, value: &mut bool) 
         28. + help.size().y / s
     };
     let r = row(ui, height, s);
-    let resp = ui
-        .interact(r, ui.id().with(title), Sense::click())
-        .on_hover_cursor(CursorIcon::PointingHand);
-    if resp.clicked() {
-        *value = !*value;
-    }
-    resp.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *value, title));
-    let hover = resp.hovered() || resp.has_focus();
-    let t = theme::motion(ui.ctx(), resp.id.with("enabled"), *value, 0.14);
-    let y = if detail.is_empty() {
-        r.center().y
-    } else {
-        r.top() + 14. * s
-    };
-    let c = pos2(r.left() + 16. * s, y);
+    let resp = theme::switch(ui, r, ui.id().with(title), title, value, s);
     let p = ui.painter();
-    p.rect_filled(
-        Rect::from_center_size(c, vec2(30., 16.) * s),
-        8. * s,
-        theme::blend(pal.track, pal.accent, t),
-    );
-    p.circle_filled(
-        c + vec2(lerp(-7.0..=7.0, t), 0.) * s,
-        5.8 * s,
-        theme::blend(pal.fg, pal.bg, t),
-    );
-    caption(
-        ui,
-        pos2(r.left() + indent, y),
-        title,
-        14. * s,
-        if hover { pal.accent } else { pal.fg },
-    );
     if !detail.is_empty() {
-        p.galley(pos2(r.left() + indent, y + 10. * s), help, pal.muted);
+        p.galley(pos2(r.left() + indent, r.top() + 26. * s), help, pal.muted);
     }
     resp.clicked()
 }

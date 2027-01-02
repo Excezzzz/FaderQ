@@ -43,7 +43,7 @@ fn library_error(err: impl std::fmt::Display) -> String {
 }
 
 fn data_dir() -> io::Result<PathBuf> {
-    Ok(crate::runtime::root()?.join("FaderQ"))
+    crate::storage::directory()
 }
 
 fn ensure_dir(path: &Path) -> io::Result<()> {

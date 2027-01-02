@@ -1,7 +1,4 @@
-use crate::i18n::t;
-use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct AppLock {
@@ -41,14 +38,8 @@ impl Default for Preferences {
         }
     }
 }
-fn db() -> Result<Connection, String> {
-    let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(t(
-        "LOCALAPPDATA unavailable",
-        "Переменная LOCALAPPDATA недоступна",
-    ))?)
-    .join("FaderQ");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let conn = Connection::open(dir.join("sound.db")).map_err(|e| e.to_string())?;
+fn db() -> Result<rusqlite::Connection, String> {
+    let conn = crate::storage::open()?;
     conn.execute_batch("CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL)").map_err(|e|e.to_string())?;
     Ok(conn)
 }

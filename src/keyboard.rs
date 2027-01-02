@@ -251,7 +251,7 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
     );
     ui.horizontal(|ui| {
         let (search, _) = ui.allocate_exact_size(vec2(300., 32.) * s, Sense::hover());
-        crate::panel::search_field(
+        crate::theme::search_field(
             ui,
             search,
             ui.id().with("action-search"),

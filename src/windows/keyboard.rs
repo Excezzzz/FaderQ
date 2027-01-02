@@ -393,92 +393,25 @@ impl Keyboard {
     }
 
     fn toolbar(&mut self, ui: &mut Ui) {
-        let pal = theme::palette(ui.ctx());
         let width = ui.available_width().min(514.);
         let (bar, _) = ui.allocate_exact_size(vec2(width, 32.), Sense::hover());
         let search = bar.with_max_x(bar.right() - 214.);
-        ui.painter().rect_filled(search, 6., pal.surface);
-        let c = search.left_center() + vec2(17., -1.);
-        let pen = Stroke::new(1.6_f32, pal.muted);
-        ui.painter().circle_stroke(c, 5.5, pen);
-        ui.painter()
-            .line_segment([c + Vec2::splat(4.), c + Vec2::splat(9.)], pen);
-        let edit = ui.place(
-            search.shrink2(vec2(32., 0.)),
-            TextEdit::singleline(&mut self.search)
-                .frame(false)
-                .margin(0)
-                .vertical_align(Align::Center)
-                .desired_width(f32::INFINITY)
-                .font(FontId::proportional(15.))
-                .hint_text(t("Search actions", "Поиск действий")),
-        );
-        if ui
-            .interact(
-                search.with_max_x(search.left() + 32.),
-                ui.id().with("lens"),
-                Sense::click(),
-            )
-            .on_hover_cursor(CursorIcon::Text)
-            .clicked()
-        {
-            edit.request_focus();
-        }
-        if !self.search.is_empty()
-            && icons::icon_button(
-                ui,
-                search.with_min_x(search.right() - 32.),
-                ui.id().with("clear"),
-                Icon::Close,
-                t("Clear search", "Очистить поиск"),
-                1.,
-            )
-            .clicked()
-        {
-            self.search.clear();
-            edit.request_focus();
-        }
-        ui.painter().rect_stroke(
+        theme::search_field(
+            ui,
             search,
-            6.,
-            Stroke::new(
-                1_f32,
-                if edit.has_focus() {
-                    pal.accent
-                } else {
-                    pal.line
-                },
-            ),
-            StrokeKind::Inside,
+            ui.id().with("shortcut-search"),
+            &mut self.search,
+            t("Search actions", "Поиск действий"),
+            1.,
         );
-        for (i, label) in [t("All", "Все"), t("Assigned", "Назначено")]
-            .iter()
-            .enumerate()
-        {
-            let rect = Rect::from_min_size(
-                bar.min + vec2(width - 204. + i as f32 * 102., 0.),
-                vec2(100., 32.),
-            );
-            let selected = self.assigned == (i == 1);
-            let ink = if selected { pal.accent } else { pal.muted };
-            if ui
-                .place(
-                    rect,
-                    Button::new(RichText::new(*label).size(14.).color(ink)).frame(false),
-                )
-                .clicked()
-            {
-                self.assigned = i == 1;
-            }
-            if selected {
-                ui.painter().rect_stroke(
-                    rect,
-                    6.,
-                    Stroke::new(1_f32, pal.accent),
-                    StrokeKind::Inside,
-                );
-            }
-        }
+        self.assigned = theme::segments(
+            ui,
+            bar.with_min_x(bar.right() - 204.),
+            ui.id().with("shortcut-filter"),
+            &[t("All", "Все"), t("Assigned", "Назначено")],
+            usize::from(self.assigned),
+            1.,
+        ) == 1;
     }
 
     pub(super) fn ui(&mut self, ui: &mut Ui, prefs: &mut Preferences, tray: &Tray) {
@@ -568,9 +501,14 @@ impl Keyboard {
                     "Или выберите сочетание вручную",
                 ));
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.manual_mods.ctrl, "Ctrl");
-                    ui.checkbox(&mut self.manual_mods.alt, "Alt");
-                    ui.checkbox(&mut self.manual_mods.shift, "Shift");
+                    for (title, value) in [
+                        ("Ctrl", &mut self.manual_mods.ctrl),
+                        ("Alt", &mut self.manual_mods.alt),
+                        ("Shift", &mut self.manual_mods.shift),
+                    ] {
+                        let (r, _) = ui.allocate_exact_size(vec2(78., 28.), Sense::hover());
+                        theme::switch(ui, r, ui.id().with(title), title, value, 1.);
+                    }
                     ComboBox::from_id_salt("key")
                         .selected_text(self.manual_key.map_or(t("Key", "Клавиша"), |k| k.name()))
                         .show_ui(ui, |ui| {

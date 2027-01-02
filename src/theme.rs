@@ -586,6 +586,58 @@ pub fn blend(a: C, b: C, t: f32) -> C {
     C::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
 }
 
+/// Keep the same moving outline for every destination, including Settings.
+pub fn sidebar_selection(ui: &Ui, row: Rect, s: f32) {
+    let pal = palette(ui.ctx());
+    let y = transition(ui.ctx(), ui.id().with("selection-y"), row.center().y, 0.175);
+    ui.painter().rect_stroke(
+        row.translate(vec2(0., y - row.center().y)),
+        7. * s,
+        Stroke::new(1_f32, blend(pal.bg, pal.accent, 0.68)),
+        StrokeKind::Inside,
+    );
+}
+
+/// Independent on/off setting. The entire row is clickable, including helper text.
+pub fn switch(ui: &mut Ui, r: Rect, id: Id, title: &str, value: &mut bool, s: f32) -> Response {
+    let pal = palette(ui.ctx());
+    let mut hit = ui
+        .interact(r, id, Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    if hit.clicked() {
+        *value = !*value;
+        hit.mark_changed();
+    }
+    hit.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *value, title));
+    let t = motion(ui.ctx(), id.with("enabled"), *value, 0.14);
+    let origin = r.left_top() + vec2(0., (r.height() * 0.5).min(16.5 * s));
+    let center = origin + vec2(16. * s, 0.);
+    let p = ui.painter();
+    p.rect_filled(
+        Rect::from_center_size(center, vec2(30., 16.) * s),
+        8. * s,
+        blend(pal.track, pal.accent, t),
+    );
+    p.circle_filled(
+        center + vec2(lerp(-7.0..=7.0, t), 0.) * s,
+        5.8 * s,
+        blend(pal.fg, pal.bg, t),
+    );
+    p.with_clip_rect(r).text(
+        origin + vec2(40. * s, 0.),
+        Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(14. * s),
+        if hit.has_focus() || hit.hovered() {
+            pal.accent
+        } else {
+            pal.fg
+        },
+    );
+    hit
+}
+
+/// Mutually exclusive modes. Give the group a stable ID independent of its labels.
 pub fn segments(ui: &mut Ui, r: Rect, id: Id, labels: &[&str], selected: usize, s: f32) -> usize {
     let pal = palette(ui.ctx());
     let width = r.width() / labels.len() as f32;
@@ -633,4 +685,139 @@ pub fn segments(ui: &mut Ui, r: Rect, id: Id, labels: &[&str], selected: usize, 
         StrokeKind::Inside,
     );
     next
+}
+
+pub(crate) fn field(
+    ui: &mut Ui,
+    rect: Rect,
+    id: Id,
+    edit: TextEdit<'_>,
+    hint: &str,
+    s: f32,
+) -> Response {
+    let pal = crate::theme::palette(ui.ctx());
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    child.shrink_clip_rect(rect);
+    child.add(
+        edit.id(id)
+            .frame(false)
+            .clip_text(true)
+            .desired_width(f32::INFINITY)
+            .min_size(rect.size())
+            .margin(Margin::symmetric((12. * s).round() as i8, 0))
+            .vertical_align(Align::Center)
+            .font(FontId::proportional(15. * s))
+            .text_color(pal.fg)
+            .hint_text(RichText::new(hint).color(pal.muted)),
+    )
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn text_field(
+    ui: &mut Ui,
+    width: f32,
+    id: Id,
+    edit: TextEdit<'_>,
+    hint: &str,
+    s: f32,
+) -> Response {
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(width.min(ui.available_width()), 36. * s),
+        Sense::hover(),
+    );
+    ui.painter()
+        .rect_filled(rect, 6. * s, crate::theme::palette(ui.ctx()).surface);
+    let response = field(ui, rect, id, edit, hint, s);
+    field_border(ui, rect, &response, s);
+    response
+}
+
+fn field_border(ui: &Ui, rect: Rect, response: &Response, s: f32) {
+    let pal = crate::theme::palette(ui.ctx());
+    let stroke = if response.has_focus() {
+        Stroke::new((1.5 * s).max(1.), pal.accent)
+    } else {
+        Stroke::new(
+            1_f32,
+            if response.hovered() {
+                pal.muted
+            } else {
+                pal.line
+            },
+        )
+    };
+    ui.painter()
+        .rect_stroke(rect, 6. * s, stroke, StrokeKind::Inside);
+}
+
+pub(crate) fn search_field(
+    ui: &mut Ui,
+    rect: Rect,
+    id: Id,
+    query: &mut String,
+    hint: &str,
+    s: f32,
+) -> Response {
+    let pal = crate::theme::palette(ui.ctx());
+    let p = ui.painter().clone();
+    p.rect_filled(rect, 6. * s, pal.surface);
+    let c = rect.left_center() + vec2(17., -1.) * s;
+    let pen = Stroke::new(1.6 * s, pal.muted);
+    p.circle_stroke(c, 5.5 * s, pen);
+    p.line_segment([c + Vec2::splat(4. * s), c + Vec2::splat(9. * s)], pen);
+    let mut inner = rect;
+    inner.min.x += 21. * s;
+    inner.max.x -= 32. * s;
+    let mut response = field(
+        ui,
+        inner,
+        id,
+        TextEdit::singleline(query).char_limit(96),
+        hint,
+        s,
+    );
+    let lens = Rect::from_min_max(rect.min, inner.left_bottom());
+    if ui
+        .interact(lens, id.with("lens"), Sense::click())
+        .on_hover_cursor(CursorIcon::Text)
+        .clicked()
+    {
+        response.request_focus();
+    }
+    if !query.is_empty() {
+        let clear = Rect::from_min_max(inner.right_top(), rect.max);
+        let hit = ui
+            .interact(clear, id.with("clear"), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        hit.widget_info(|| {
+            WidgetInfo::labeled(
+                WidgetType::Button,
+                true,
+                crate::i18n::t("Clear search", "Очистить поиск"),
+            )
+        });
+        let ink = if hit.hovered() || hit.has_focus() {
+            pal.accent
+        } else {
+            pal.muted
+        };
+        for dy in [-5., 5.] {
+            let d = vec2(5., dy) * s;
+            p.line_segment(
+                [clear.center() - d, clear.center() + d],
+                Stroke::new(1.6 * s, ink),
+            );
+        }
+        if hit.clicked() {
+            query.clear();
+            response.mark_changed();
+            response.request_focus();
+        }
+    }
+    field_border(ui, rect, &response, s);
+    response
 }

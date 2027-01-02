@@ -1,7 +1,7 @@
 use super::{Action, Board, Effect, PAGES, SLOTS, Sample, TOTAL, t};
 use crate::{
     App, Source,
-    theme::{self, blend, button},
+    theme::{self, blend},
 };
 use eframe::egui::*;
 
@@ -595,7 +595,7 @@ impl Board {
             self.query.clear();
         }
         if !self.effects {
-            crate::panel::search_field(
+            crate::theme::search_field(
                 ui,
                 rect(412., 0., (w - 550.).min(342.)),
                 ui.id().with("sounds-search"),
@@ -820,7 +820,7 @@ impl Board {
         let action = self.pads[i].action;
         label(
             ui.painter(),
-            rect(0., 0., w - 176.),
+            rect(0., 0., w - 232.),
             &format!("{:02}   {}", i % SLOTS + 1, self.name(i)),
             18. * s,
             pal.fg,
@@ -843,19 +843,17 @@ impl Board {
                 .audition
                 .as_ref()
                 .is_some_and(|(n, e)| *n == id && e.pad == i && e.playing);
-            if play(ui, rect(w - 157., 0., 32.), playing, s) {
+            if play(ui, rect(w - 218., 0., 32.), playing, s) {
                 self.audition(id);
             }
-            if tool(
+            theme::switch(
                 ui,
-                rect(w - 116., 0., 32.),
-                Tool::Loop,
+                rect(w - 173., 0., 92.),
+                ui.id().with(("pad-loop", i)),
                 t("Loop", "Цикл"),
-                self.pads[i].repeat,
+                &mut self.pads[i].repeat,
                 s,
-            ) {
-                self.pads[i].repeat ^= true;
-            }
+            );
             if tool(
                 ui,
                 rect(w - 74., 0., 32.),
@@ -1244,7 +1242,7 @@ impl Board {
             return;
         }
         if ed.join {
-            crate::panel::search_field(
+            crate::theme::search_field(
                 ui,
                 rect(190., 0., (w - 264.).min(380.)),
                 ui.id().with("join-search"),
@@ -1263,17 +1261,14 @@ impl Board {
             {
                 ed.join = false;
             }
-            if button(
+            theme::switch(
                 ui,
                 rect(0., 55., 208.),
+                ui.id().with("crossfade"),
                 t("Crossfade · 5 ms", "Склейка · 5 мс"),
-                ed.crossfade,
+                &mut ed.crossfade,
                 s,
-            )
-            .clicked()
-            {
-                ed.crossfade ^= true
-            }
+            );
             label(
                 ui.painter(),
                 rect(222., 55., w - 230.),
@@ -1334,7 +1329,7 @@ impl Board {
         }
         let name = rect(190., 1., (w - 324.).min(420.)).shrink2(vec2(0., 2. * s));
         ui.painter().rect_filled(name, 5. * s, pal.surface);
-        let field = crate::panel::field(
+        let field = crate::theme::field(
             ui,
             name,
             ui.id().with("clip-name"),

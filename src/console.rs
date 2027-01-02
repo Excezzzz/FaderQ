@@ -44,14 +44,64 @@ pub fn input_picker(
     Ok(())
 }
 pub(crate) fn auto_level_button(ui: &mut Ui, rect: Rect, s: f32, enabled: &mut bool) {
-    if button(ui, rect, tr("Auto level", "Автоуровень"), *enabled, s)
-        .on_hover_text(tr(
-            "Automatically boost quiet speech",
-            "Автоматически усиливать тихую речь",
-        ))
-        .clicked()
-    {
-        *enabled = !*enabled;
+    crate::theme::switch(
+        ui,
+        rect,
+        ui.id().with("auto-level"),
+        tr("Auto level", "Автоуровень"),
+        enabled,
+        s,
+    )
+    .on_hover_text(tr(
+        "Automatically boost quiet speech",
+        "Автоматически усиливать тихую речь",
+    ));
+}
+
+pub(crate) fn engine_switch(ui: &mut Ui, app: &mut App, rect: Rect, mic: bool, s: f32) {
+    if matches!(app.source, Source::Offline) {
+        text(
+            ui.painter(),
+            rect.center(),
+            Align2::CENTER_CENTER,
+            tr("Preview", "Просмотр"),
+            14. * s,
+            crate::theme::palette(ui.ctx()).muted,
+        );
+        return;
+    }
+    let mut live = if mic {
+        app.mic_output.is_some() || app.session.mic_retry.is_some()
+    } else {
+        app.session.prefs.auto_eq
+    };
+    let title = if mic {
+        tr("Input", "Вход")
+    } else {
+        tr("Processing", "Обработка")
+    };
+    if !crate::theme::switch(ui, rect, Id::new(("engine", mic)), title, &mut live, s).changed() {
+        return;
+    }
+    if !mic {
+        app.session.prefs.auto_eq = live;
+        app.session.audio_error.clear();
+        app.session.next_audio = std::time::Instant::now();
+        ui.ctx().request_repaint();
+        return;
+    }
+    app.session.preview.stop();
+    if !live {
+        app.session.mic_retry = None;
+        app.mic_output = None;
+    } else if !app.mix.inputs.iter().any(|(key, _)| key == &app.mix.input) {
+        app.error = tr("Select a microphone first", "Сначала выберите микрофон").into();
+        app.switch(crate::Mode::Mic);
+    } else {
+        match Output::microphone(&app.mic.settings, &app.mix.input, app.session.mic_channel) {
+            Ok(out) => app.mic_output = Some(out),
+            Err(e) => app.error = e,
+        }
     }
 }
 
@@ -87,6 +137,13 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         Sense::hover(),
     );
     let mic = app.mode == crate::Mode::Mic;
+    engine_switch(
+        ui,
+        app,
+        Rect::from_min_size(r.right_top() - vec2(140. * s, 0.), vec2(140., 33.) * s),
+        mic,
+        s,
+    );
     let width = app.bank_width();
     let (eq, output, playback) = if mic {
         (&mut app.mic, &mut app.mic_output, app.output.as_ref())
@@ -191,23 +248,14 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
     ) {
         eq.settings.muted = !eq.settings.muted;
     }
-    let bypass = &mut eq.settings.bypass;
-    if button(
+    crate::theme::switch(
         ui,
-        Rect::from_min_size(r.right_top() - vec2(250. * s, 0.), vec2(88., 33.) * s),
+        Rect::from_min_size(r.right_top() - vec2(250. * s, 0.), vec2(100., 33.) * s),
+        ui.id().with(("bypass", mic)),
         tr("Bypass", "Обход"),
-        *bypass,
+        &mut eq.settings.bypass,
         s,
-    )
-    .clicked()
-    {
-        *bypass = !*bypass;
-    }
-    let live = if mic {
-        output.is_some() || app.session.mic_retry.is_some()
-    } else {
-        app.session.prefs.auto_eq
-    };
+    );
     if mic && !matches!(app.source, Source::Offline) {
         let trial = Rect::from_min_size(r.right_top() - vec2(473. * s, 0.), vec2(118., 33.) * s);
         if button(
@@ -248,70 +296,6 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         }
     }
 
-    let button_r = Rect::from_min_size(r.right_top() - vec2(154. * s, 0.), vec2(154., 33.) * s);
-    if !cfg!(target_os = "linux") || matches!(app.source, Source::Offline) {
-        text(
-            ui.painter(),
-            button_r.center(),
-            Align2::CENTER_CENTER,
-            tr("Preview", "Просмотр"),
-            14. * s,
-            pal.muted,
-        );
-    } else if {
-        let resp = ui
-            .interact(button_r, Id::new("engine"), Sense::click())
-            .on_hover_cursor(CursorIcon::PointingHand);
-        let p = ui.painter();
-        let c = button_r.right_center() - vec2(22. * s, 0.);
-        let track = Rect::from_center_size(c, vec2(44., 24.) * s);
-        let t = crate::theme::motion(ui.ctx(), resp.id.with(mic), live, 0.16);
-        p.rect_filled(
-            track,
-            12. * s,
-            crate::theme::blend(pal.track, pal.accent, t),
-        );
-        p.circle_filled(
-            c + vec2(lerp(-10.0..=10.0, t), 0.) * s,
-            9. * s,
-            if live { pal.bg } else { pal.fg },
-        );
-        text(
-            p,
-            c - vec2(34. * s, 0.),
-            Align2::RIGHT_CENTER,
-            if mic {
-                tr("Input", "Вход")
-            } else {
-                tr("Processing", "Обработка")
-            },
-            15. * s,
-            pal.fg,
-        );
-        resp
-    }
-    .clicked()
-    {
-        if mic {
-            app.session.preview.stop();
-        }
-        if !mic {
-            app.session.prefs.auto_eq = !live;
-            app.session.audio_error.clear();
-            app.session.next_audio = std::time::Instant::now();
-            ui.ctx().request_repaint();
-        } else if live {
-            app.session.mic_retry = None;
-            *output = None;
-        } else if !app.mix.inputs.iter().any(|(key, _)| key == &app.mix.input) {
-            app.error = tr("Select a microphone first", "Сначала выберите микрофон").into();
-        } else {
-            match Output::microphone(&eq.settings, &app.mix.input, app.session.mic_channel) {
-                Ok(out) => *output = Some(out),
-                Err(e) => app.error = e,
-            }
-        }
-    }
     if mic {
         let row = Rect::from_min_size(r.min + vec2(0., 43.) * s, vec2(r.width(), 33. * s));
         let row = if eq.last_page(width) > 0 {

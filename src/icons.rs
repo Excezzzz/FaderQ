@@ -10,7 +10,6 @@ pub enum Icon {
     Save,
     Reset,
     Join,
-    Loop,
     Back,
     Previous,
     Next,
@@ -185,17 +184,6 @@ pub fn draw(p: &Painter, center: Pos2, icon: Icon, s: f32, color: Color32) {
             poly(&[(-9., -6.), (-4., -6.), (-4., 6.), (-9., 6.)]);
             poly(&[(4., -7.), (4., 7.)]);
             poly(&[(-1., 0.), (9., 0.)]);
-        }
-        Icon::Loop => {
-            for k in [-1., 1.] {
-                poly(&[
-                    (-8. * k, 1. * k),
-                    (-8. * k, -4. * k),
-                    (-6. * k, -6. * k),
-                    (6. * k, -6. * k),
-                ]);
-                poly(&[(3. * k, -9. * k), (6. * k, -6. * k), (3. * k, -3. * k)]);
-            }
         }
         Icon::Back => {
             poly(&[(-8., 0.), (8., 0.)]);

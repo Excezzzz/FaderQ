@@ -6,6 +6,11 @@ use crate::{
 use midir::{MidiInput, MidiInputConnection, MidiInputPort};
 use std::sync::mpsc::{self, Receiver};
 
+/// Accept a fader that reaches or passes its target between MIDI events.
+pub fn crossed(target: f32, prev: Option<f32>, value: f32) -> bool {
+    (target - value).abs() <= 0.015 || prev.is_some_and(|p| (target - p) * (target - value) <= 0.)
+}
+
 pub struct Live {
     pub name: String,
     pub aux: Aux,

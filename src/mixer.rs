@@ -812,7 +812,7 @@ impl Mixer {
             return;
         }
         let v = v.clamp(0., if is_app { pulse::APP_MAX } else { 1. });
-        if mouse || c.picked || crate::eq::crossed(c.level, prev, v) {
+        if mouse || c.picked || crate::input::crossed(c.level, prev, v) {
             self.baseline
                 .entry(c.key.clone())
                 .or_insert((c.level, c.pan, c.muted));

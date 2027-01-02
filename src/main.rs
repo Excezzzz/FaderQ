@@ -78,6 +78,7 @@ mod session;
 mod soundpad;
 #[cfg(target_os = "linux")]
 mod spectrum;
+mod storage;
 mod theme;
 #[cfg(target_os = "linux")]
 mod transport;
@@ -648,7 +649,7 @@ impl App {
                         && let Some(ch) = self.mix.strips.get(dest)
                         && (self.session.unfocused
                             || ch.picked
-                            || eq::crossed(
+                            || input::crossed(
                                 scale::position(ch.level, master),
                                 eq::position(before[i]),
                                 t,

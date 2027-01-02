@@ -77,7 +77,7 @@ pub fn supervise(no_midi: bool) -> io::Result<()> {
         }
         failures += 1;
         eprintln!("FaderQ stopped ({status}), recovery attempt {failures}");
-        let dir = root()?.join("FaderQ");
+        let dir = crate::storage::directory()?;
         if session_busy(&dir)? || !dir.join("sound.db").is_file() {
             return Ok(());
         }
@@ -120,7 +120,7 @@ fn session_busy(dir: &Path) -> io::Result<bool> {
     }
 }
 pub fn forward(command: &str) -> io::Result<bool> {
-    send_to(&root()?.join("FaderQ"), command)
+    send_to(&crate::storage::directory()?, command)
 }
 fn send_to(dir: &Path, command: &str) -> io::Result<bool> {
     let path = dir.join("control.sock");
@@ -148,7 +148,7 @@ fn send_to(dir: &Path, command: &str) -> io::Result<bool> {
     }
 }
 pub fn quit() -> io::Result<()> {
-    let dir = root()?.join("FaderQ");
+    let dir = crate::storage::directory()?;
     let recovery = UnixDatagram::unbound()?;
     recovery.set_nonblocking(true)?;
     let _ = recovery.send_to(b"quit", dir.join("recovery.sock"));
@@ -284,7 +284,9 @@ impl Engine {
             }
             // Route to the mixer until the compositor actually grants focus.
             app.focused(false);
-            Some(Control::bind(root()?.join("FaderQ/control.sock"))?)
+            Some(Control::bind(
+                crate::storage::directory()?.join("control.sock"),
+            )?)
         } else {
             None
         };

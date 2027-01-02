@@ -72,16 +72,33 @@ impl Noise {
         }
     }
 
-    fn next(&mut self, cutoff: f32) -> f32 {
+    fn next(&mut self, cutoff: f32, slow: f32) -> f32 {
         self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
         let white = self.seed as f32 / 2147483648.0 - 1.0;
         self.fast += cutoff * (white - self.fast);
-        self.slow += 0.56 * cutoff * cutoff * (self.fast - self.slow);
+        self.slow += slow * (self.fast - self.slow);
         self.fast - self.slow
     }
 }
 
 fn render((name, ms, peak, cutoff, effect): Sound) -> (&'static str, Vec<f32>) {
+    (
+        name,
+        stereo(
+            ms,
+            peak,
+            |_| (cutoff, 0.56 * cutoff * cutoff),
+            |t, noise, _| effect(t, noise),
+        ),
+    )
+}
+
+pub(super) fn stereo(
+    ms: usize,
+    peak: f32,
+    filters: impl Fn(f32) -> (f32, f32),
+    effect: impl Fn(f32, f32, f32) -> f32,
+) -> Vec<f32> {
     let frames = ms * RATE / 1000;
     let mut mid = Noise::new(73);
     let mut side = Noise::new(971);
@@ -90,10 +107,11 @@ fn render((name, ms, peak, cutoff, effect): Sound) -> (&'static str, Vec<f32>) {
         let t = i as f32 / RATE as f32;
         let remaining = (frames - 1 - i) as f32 / RATE as f32;
         let fade = rise(t / 0.0007) * rise(remaining / 0.018);
-        let center = mid.next(cutoff);
-        let width = 0.32 * side.next(cutoff);
+        let (fast, slow) = filters(t);
+        let center = mid.next(fast, slow);
+        let width = 0.32 * side.next(fast, slow);
         for noise in [center + width, center - width] {
-            samples.push(fade * effect(t, noise));
+            samples.push(fade * effect(t, noise, remaining));
         }
     }
 
@@ -103,19 +121,19 @@ fn render((name, ms, peak, cutoff, effect): Sound) -> (&'static str, Vec<f32>) {
     for sample in &mut samples {
         *sample *= gain;
     }
-    (name, samples)
+    samples
 }
 
-fn rise(x: f32) -> f32 {
+pub(super) fn rise(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }
 
-fn hit(t: f32, decay: f32) -> f32 {
+pub(super) fn hit(t: f32, decay: f32) -> f32 {
     rise(t / 0.0008) * (-t / decay).exp()
 }
 
-fn wave(cycles: f32) -> f32 {
+pub(super) fn wave(cycles: f32) -> f32 {
     (TAU * cycles).sin()
 }
 

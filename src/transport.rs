@@ -879,7 +879,7 @@ impl Inspector<'_> {
         let mut cancel = false;
         ui.horizontal(|ui| {
             let width = (ui.available_width() - 90. * s).max(64. * s);
-            crate::panel::text_field(
+            crate::theme::text_field(
                 ui,
                 width,
                 egui::Id::new(("shell-command", key)),

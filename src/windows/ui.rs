@@ -168,11 +168,12 @@ impl App {
                     c.muted,
                 );
 
-                for (page, icon, key, y) in [
+                let tabs = [
                     (Page::Mixer, Icon::Mixer, Key::F2, 99.),
                     (Page::Keyboard, Icon::Bindings, Key::F9, 145.),
                     (Page::Settings, Icon::Settings, Key::F5, r.height() - 36.),
-                ] {
+                ];
+                for (page, icon, key, y) in tabs {
                     let name = page.title();
                     let row = Rect::from_center_size(at(77., y), vec2(138., 40.));
                     let response = ui
@@ -188,14 +189,6 @@ impl App {
                     if response.hovered() || response.has_focus() {
                         p.rect_filled(row, 7., c.hover);
                     }
-                    if active {
-                        p.rect_stroke(
-                            row,
-                            7.,
-                            Stroke::new(1_f32, theme::blend(c.bg, c.accent, 0.68)),
-                            StrokeKind::Inside,
-                        );
-                    }
                     icons::draw(p, at(28., y), icon, 0.9, ink);
                     p.text(
                         at(43., y),
@@ -210,6 +203,13 @@ impl App {
                         key.name(),
                         FontId::monospace(11.),
                         c.muted,
+                    );
+                }
+                if let Some((_, _, _, y)) = tabs.iter().find(|item| item.0 == self.page) {
+                    theme::sidebar_selection(
+                        ui,
+                        Rect::from_center_size(at(77., *y), vec2(138., 40.)),
+                        1.,
                     );
                 }
             });
@@ -248,12 +248,16 @@ impl App {
         let before = prefs.accent;
         crate::color_picker::show(ui, &mut prefs.accent, 1.);
         changed |= before != prefs.accent;
-        changed |= ui
-            .checkbox(
-                &mut prefs.reduced_motion,
-                t("Reduce motion", "Сократить анимацию"),
-            )
-            .changed();
+        let (r, _) = ui.allocate_exact_size(vec2(235., 32.), Sense::hover());
+        changed |= theme::switch(
+            ui,
+            r,
+            ui.id().with("reduced-motion"),
+            t("Reduce motion", "Сократить анимацию"),
+            &mut prefs.reduced_motion,
+            1.,
+        )
+        .changed();
         ui.add_enabled_ui(!prefs.reduced_motion, |ui| {
             let (r, _) =
                 ui.allocate_exact_size(vec2(ui.available_width().min(460.), 32.), Sense::hover());
@@ -293,16 +297,22 @@ impl App {
             }
         });
         changed |= ui
-            .add_enabled(
-                self.tray.is_ok(),
-                Checkbox::new(
-                    &mut prefs.background,
+            .add_enabled_ui(self.tray.is_ok(), |ui| {
+                let (r, _) = ui
+                    .allocate_exact_size(vec2(ui.available_width().min(460.), 32.), Sense::hover());
+                theme::switch(
+                    ui,
+                    r,
+                    ui.id().with("background"),
                     t(
                         "Keep running in the system tray when closed",
                         "При закрытии окна оставлять FaderQ в трее",
                     ),
-                ),
-            )
+                    &mut prefs.background,
+                    1.,
+                )
+            })
+            .inner
             .changed();
         ui.label(
             RichText::new(t(
@@ -313,13 +323,18 @@ impl App {
         );
         let mut midi = prefs.midi && !self.no_midi;
         if ui
-            .add_enabled(
-                !self.no_midi,
-                Checkbox::new(
+            .add_enabled_ui(!self.no_midi, |ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(300., 32.), Sense::hover());
+                theme::switch(
+                    ui,
+                    r,
+                    ui.id().with("midi"),
+                    t("MIDI control", "Управление по MIDI"),
                     &mut midi,
-                    t("Enable MIDI control", "Включить управление по MIDI"),
-                ),
-            )
+                    1.,
+                )
+            })
+            .inner
             .on_disabled_hover_text(t(
                 "MIDI disabled for this session by --no-midi",
                 "MIDI отключён для этого сеанса параметром --no-midi",

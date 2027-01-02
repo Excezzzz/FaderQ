@@ -1,6 +1,6 @@
 [package]
 name = "faderq"
-version = "1.0.23"
+version = "1.0.24"
 edition = "2024"
 publish = false
 license = "AGPL-3.0-only"

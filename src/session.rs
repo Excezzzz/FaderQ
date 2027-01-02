@@ -621,19 +621,7 @@ fn write(
     tx.commit().map_err(err)
 }
 fn open_db(dir: &Path, mut initial: Snapshot) -> Result<rusqlite::Connection, String> {
-    let path = dir.join("sound.db");
-    let file = File::options()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .map_err(err)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(fs::Permissions::from_mode(0o600))
-            .map_err(err)?;
-    }
-    let db = rusqlite::Connection::open(path).map_err(err)?;
+    let db = crate::storage::open_in(dir)?;
     db.execute_batch("PRAGMA foreign_keys=ON;").map_err(err)?;
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |r| r.get(0))

@@ -212,12 +212,7 @@ pub struct Board {
     query: String,
 }
 fn db() -> Result<rusqlite::Connection, String> {
-    let db = rusqlite::Connection::open(
-        crate::runtime::root()
-            .map_err(|e| e.to_string())?
-            .join("FaderQ/sound.db"),
-    )
-    .map_err(|e| e.to_string())?;
+    let db = crate::storage::open()?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS soundpad(id INTEGER PRIMARY KEY CHECK(id=1),state TEXT NOT NULL)").map_err(|e|e.to_string())?;
     Ok(db)
 }
@@ -301,9 +296,7 @@ fn pick() -> Result<Vec<PathBuf>, String> {
 }
 // Retain the original renderer for profiles that shipped with the six starters.
 mod legacy {
-    use std::f32::consts::TAU;
-
-    const RATE: usize = 48_000;
+    use super::starters::{hit, rise, stereo, wave};
     type Effect = fn(f32, f32, f32) -> f32;
 
     /// Lazily render each starter as interleaved left/right samples at 48 kHz.
@@ -316,72 +309,18 @@ mod legacy {
             ("Buzzer", 360, 0.40, buzzer),
             ("Impact", 550, 0.76, impact),
         ];
-        effects
-            .into_iter()
-            .map(|(name, ms, peak, effect)| (name, render(ms * RATE / 1000, peak, effect)))
-    }
-
-    // A difference of low-pass filters gives the noise a soft, airy band.
-    struct Noise {
-        seed: u32,
-        fast: f32,
-        slow: f32,
-    }
-
-    impl Noise {
-        fn new(seed: u32) -> Self {
-            Self {
-                seed,
-                fast: 0.0,
-                slow: 0.0,
-            }
-        }
-
-        fn next(&mut self, cutoff: f32) -> f32 {
-            self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            let white = self.seed as f32 / 2147483648.0 - 1.0;
-            self.fast += cutoff * (white - self.fast);
-            self.slow += 0.14 * cutoff * (self.fast - self.slow);
-            self.fast - self.slow
-        }
-    }
-
-    fn render(frames: usize, peak: f32, effect: Effect) -> Vec<f32> {
-        let mut mid = Noise::new(73);
-        let mut side = Noise::new(971);
-        let mut samples = Vec::with_capacity(frames * 2);
-        for i in 0..frames {
-            let t = i as f32 / RATE as f32;
-            let remaining = (frames - 1 - i) as f32 / RATE as f32;
-            let fade = rise(t / 0.0007) * rise(remaining / 0.018);
-            let cutoff = 0.10 + 0.52 * (-35.0 * (t - 0.31).powi(2)).exp();
-            let center = mid.next(cutoff);
-            let width = 0.32 * side.next(cutoff);
-            for noise in [center + width, center - width] {
-                samples.push(fade * effect(t, noise, remaining));
-            }
-        }
-
-        // One gain for both channels preserves the stereo image.
-        let max = samples.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
-        let gain = peak / max.max(f32::EPSILON);
-        for sample in &mut samples {
-            *sample *= gain;
-        }
-        samples
-    }
-
-    fn rise(x: f32) -> f32 {
-        let x = x.clamp(0.0, 1.0);
-        x * x * (3.0 - 2.0 * x)
-    }
-
-    fn hit(t: f32, decay: f32) -> f32 {
-        rise(t / 0.0008) * (-t / decay).exp()
-    }
-
-    fn wave(cycles: f32) -> f32 {
-        (TAU * cycles).sin()
+        effects.into_iter().map(|(name, ms, peak, effect)| {
+            let samples = stereo(
+                ms,
+                peak,
+                |t| {
+                    let cutoff = 0.10 + 0.52 * (-35.0 * (t - 0.31).powi(2)).exp();
+                    (cutoff, 0.14 * cutoff)
+                },
+                effect,
+            );
+            (name, samples)
+        })
     }
 
     fn sweep(t: f32, noise: f32, remaining: f32) -> f32 {

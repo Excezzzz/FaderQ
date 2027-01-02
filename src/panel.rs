@@ -539,23 +539,7 @@ fn sidebar(ctx: &Context, app: &mut App, s: f32, width: f32) {
                     K::F9,
                 ),
             ];
-            let active = tabs
-                .iter()
-                .position(|v| v.0 == app.mode)
-                .unwrap_or_default();
             let y = |i: f32| 99. + i * 48.;
-            let t = crate::theme::transition(ctx, Id::new("selection-y"), active as f32, 0.175);
-            let outline = |y| {
-                p.rect_stroke(
-                    row(y),
-                    7. * s,
-                    Stroke::new(1_f32, crate::theme::blend(pal.bg, pal.accent, 0.68)),
-                    StrokeKind::Inside,
-                );
-            };
-            if !app.session.settings_open {
-                outline(y(t));
-            }
             let paint = |resp: &Response, y: f32, icon: Icon, name: &str, on: bool| {
                 let h = motion(ctx, resp.id.with("hover"), resp.hovered(), 0.11);
                 let f = motion(ctx, resp.id.with("focus"), on, 0.14);
@@ -682,9 +666,15 @@ fn sidebar(ctx: &Context, app: &mut App, s: f32, width: f32) {
                     open_settings(app, 0);
                 }
             }
-            if app.session.settings_open {
-                outline(bottom - 35.);
-            }
+            let target = if app.session.settings_open {
+                bottom - 35.
+            } else {
+                y(tabs
+                    .iter()
+                    .position(|v| v.0 == app.mode)
+                    .unwrap_or_default() as f32)
+            };
+            crate::theme::sidebar_selection(ui, row(target), s);
             paint(
                 &settings,
                 bottom - 35.,
@@ -985,139 +975,7 @@ pub fn open_settings(app: &mut App, tab: usize) {
     app.session.settings_open = true;
     app.session.settings_tab = tab;
 }
-pub(crate) fn field(
-    ui: &mut Ui,
-    rect: Rect,
-    id: Id,
-    edit: TextEdit<'_>,
-    hint: &str,
-    s: f32,
-) -> Response {
-    let pal = crate::theme::palette(ui.ctx());
-    let mut child = ui.new_child(
-        UiBuilder::new()
-            .max_rect(rect)
-            .layout(Layout::top_down(Align::Min)),
-    );
-    child.shrink_clip_rect(rect);
-    child.add(
-        edit.id(id)
-            .frame(false)
-            .clip_text(true)
-            .desired_width(f32::INFINITY)
-            .min_size(rect.size())
-            .margin(Margin::symmetric((12. * s).round() as i8, 0))
-            .vertical_align(Align::Center)
-            .font(FontId::proportional(15. * s))
-            .text_color(pal.fg)
-            .hint_text(RichText::new(hint).color(pal.muted)),
-    )
-}
-
-pub(crate) fn text_field(
-    ui: &mut Ui,
-    width: f32,
-    id: Id,
-    edit: TextEdit<'_>,
-    hint: &str,
-    s: f32,
-) -> Response {
-    let (rect, _) = ui.allocate_exact_size(
-        vec2(width.min(ui.available_width()), 36. * s),
-        Sense::hover(),
-    );
-    ui.painter()
-        .rect_filled(rect, 6. * s, crate::theme::palette(ui.ctx()).surface);
-    let response = field(ui, rect, id, edit, hint, s);
-    field_border(ui, rect, &response, s);
-    response
-}
-
-fn field_border(ui: &Ui, rect: Rect, response: &Response, s: f32) {
-    let pal = crate::theme::palette(ui.ctx());
-    let stroke = if response.has_focus() {
-        Stroke::new((1.5 * s).max(1.), pal.accent)
-    } else {
-        Stroke::new(
-            1_f32,
-            if response.hovered() {
-                pal.muted
-            } else {
-                pal.line
-            },
-        )
-    };
-    ui.painter()
-        .rect_stroke(rect, 6. * s, stroke, StrokeKind::Inside);
-}
-
-pub(crate) fn search_field(
-    ui: &mut Ui,
-    rect: Rect,
-    id: Id,
-    query: &mut String,
-    hint: &str,
-    s: f32,
-) -> Response {
-    let pal = crate::theme::palette(ui.ctx());
-    let p = ui.painter().clone();
-    p.rect_filled(rect, 6. * s, pal.surface);
-    let c = rect.left_center() + vec2(17., -1.) * s;
-    let pen = Stroke::new(1.6 * s, pal.muted);
-    p.circle_stroke(c, 5.5 * s, pen);
-    p.line_segment([c + Vec2::splat(4. * s), c + Vec2::splat(9. * s)], pen);
-    let mut inner = rect;
-    inner.min.x += 21. * s;
-    inner.max.x -= 32. * s;
-    let mut response = field(
-        ui,
-        inner,
-        id,
-        TextEdit::singleline(query).char_limit(96),
-        hint,
-        s,
-    );
-    let lens = Rect::from_min_max(rect.min, inner.left_bottom());
-    if ui
-        .interact(lens, id.with("lens"), Sense::click())
-        .on_hover_cursor(CursorIcon::Text)
-        .clicked()
-    {
-        response.request_focus();
-    }
-    if !query.is_empty() {
-        let clear = Rect::from_min_max(inner.right_top(), rect.max);
-        let hit = ui
-            .interact(clear, id.with("clear"), Sense::click())
-            .on_hover_cursor(CursorIcon::PointingHand);
-        hit.widget_info(|| {
-            WidgetInfo::labeled(
-                WidgetType::Button,
-                true,
-                tr("Clear search", "Очистить поиск"),
-            )
-        });
-        let ink = if hit.hovered() || hit.has_focus() {
-            pal.accent
-        } else {
-            pal.muted
-        };
-        for dy in [-5., 5.] {
-            let d = vec2(5., dy) * s;
-            p.line_segment(
-                [clear.center() - d, clear.center() + d],
-                Stroke::new(1.6 * s, ink),
-            );
-        }
-        if hit.clicked() {
-            query.clear();
-            response.mark_changed();
-            response.request_focus();
-        }
-    }
-    field_border(ui, rect, &response, s);
-    response
-}
+use crate::theme::{search_field, text_field};
 
 const TABS: [(&str, &str); 5] = [
     ("General", "Общие"),
@@ -1435,36 +1293,19 @@ fn settings(ui: &mut Ui, app: &mut App, s: f32) {
         settings_search(ui, bar, app, s);
         let (tabs, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36. * s), Sense::hover());
         let pitch = (tabs.width() / TABS.len() as f32).min(130. * s);
-        for (i, (en, ru)) in TABS.into_iter().enumerate() {
-            let title = tr(en, ru);
-            let rect = Rect::from_min_size(
-                tabs.min + vec2(i as f32 * pitch, 0.),
-                vec2(pitch, tabs.height()),
-            );
-            let resp = ui
-                .interact(rect, Id::new(("settings-tab", i)), Sense::click())
-                .on_hover_cursor(CursorIcon::PointingHand);
-            if resp.clicked() && app.session.settings_tab != i {
-                app.session.settings_tab = i;
-                app.reset_pickup();
-            }
-            let active = app.session.settings_tab == i;
-            let col = crate::theme::blend(
-                if resp.hovered() { pal.fg } else { pal.muted },
-                pal.fg,
-                crate::theme::motion(ui.ctx(), resp.id.with("focus"), active, 0.12),
-            );
-            label(&p, rect.center(), title, 14. * s, col);
-        }
-        let offset = crate::theme::transition(
-            ui.ctx(),
-            Id::new("settings-position"),
-            app.session.settings_tab as f32,
-            0.17,
+        let labels = TABS.map(|(en, ru)| tr(en, ru));
+        let next = crate::theme::segments(
+            ui,
+            tabs.with_max_x(tabs.left() + pitch * labels.len() as f32),
+            Id::new("settings-tabs"),
+            &labels,
+            app.session.settings_tab,
+            s,
         );
-        let x = tabs.left() + pitch * offset;
-        let selected = Rect::from_min_size(pos2(x, tabs.top()), vec2(pitch, tabs.height()));
-        p.rect_stroke(selected.shrink(s), 6. * s, Stroke::new(1_f32, pal.accent), StrokeKind::Inside);
+        if app.session.settings_tab != next {
+            app.session.settings_tab = next;
+            app.reset_pickup();
+        }
         ui.add_space(8.*s);
         ui.spacing_mut().item_spacing=vec2(8.,3.)*s;
         ui.spacing_mut().interact_size.y = 30.*s;
@@ -1550,13 +1391,10 @@ fn settings(ui: &mut Ui, app: &mut App, s: f32) {
                             ui.weak(tr("MIDI is unavailable in this session.", "В этом сеансе MIDI недоступен."));
                             return;
                         }
-                        if !app.session.prefs.midi {
-                            if ui.add(crate::theme::action(tr("Enable MIDI control","Включить MIDI"),s)).clicked(){
-                                app.session.prefs.midi=true;
-                                app.next=std::time::Instant::now();
-                            }
-                            return;
+                        if toggle(ui,s,tr("MIDI control","Управление по MIDI"),"",&mut app.session.prefs.midi) {
+                            app.next=std::time::Instant::now();
                         }
+                        if !app.session.prefs.midi { return; }
                         let port=None;
                         app.transport.midi.ui(ui,app.mix.strips.len()-1,port,&app.profile,s);
                     }

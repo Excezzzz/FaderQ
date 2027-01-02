@@ -1,7 +1,6 @@
 use crate::i18n::t as tr;
 use crate::{
-    App, Mode, Source,
-    console::button,
+    App,
     eq::{Eq, Fx},
     theme::palette,
 };
@@ -510,60 +509,25 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         s,
     ) == 1;
     let mic = app.session.mic_fx;
-    let active = if mic {
-        app.mic_output.is_some()
-    } else {
-        app.session.prefs.auto_eq
-    };
-    if !matches!(app.source, Source::Offline)
-        && button(
-            ui,
-            rect(w - 158., 0., 158.),
-            if mic {
-                if active {
-                    tr("Input on", "Вход включён")
-                } else {
-                    tr("Select input", "Выбрать вход")
-                }
-            } else if active {
-                tr("Processing on", "Обработка включена")
-            } else {
-                tr("Enable output", "Включить выход")
-            },
-            active,
-            s,
-        )
-        .clicked()
-    {
-        if mic {
-            app.switch(Mode::Mic);
-            return;
-        }
-        app.session.prefs.auto_eq = !active;
-        app.session.next_audio = std::time::Instant::now();
-        app.session.audio_error.clear();
-    }
+    crate::console::engine_switch(ui, app, rect(w - 140., 0., 140.), mic, s);
     let output = if mic { &app.mic_output } else { &app.output };
     let reduction = output.as_ref().map(|o| o.gain_reduction());
     let eq = if mic { &mut app.mic } else { &mut app.eq };
-    if button(
+    crate::theme::switch(
         ui,
-        rect(w - 272., 0., 105.),
+        rect(w - 278., 0., 124.),
+        ui.id().with(("bypass", mic)),
         tr("Bypass all", "Обход всего"),
-        eq.settings.bypass,
+        &mut eq.settings.bypass,
         s,
     )
     .on_hover_text(tr(
         "Bypass EQ and all effects",
         "Обойти эквалайзер и все эффекты",
-    ))
-    .clicked()
-    {
-        eq.settings.bypass ^= true;
-    }
+    ));
     let mut choice = crate::console::reset_action(
         ui,
-        rect(w - 390., 0., 110.),
+        rect(w - 394., 0., 106.),
         "Reset FX",
         tr("Reset FX", "Сброс FX"),
         s,
@@ -600,51 +564,27 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
             .unwrap_or(if mic { Filters } else { Compressor });
     let tw = w / STAGES.len() as f32;
     p.hline(r.x_range(), at(0., 86.).y, Stroke::new(s, pal.line));
+    let names = STAGES.map(|stage| stage.title(mic));
+    let selected = crate::theme::segments(
+        ui,
+        Rect::from_min_max(at(0., 49.), at(w, 82.)),
+        tab_id,
+        &names,
+        module as usize,
+        s,
+    );
+    if module != STAGES[selected] {
+        module = STAGES[selected];
+        ui.data_mut(|d| d.insert_temp(tab_id, module));
+    }
     for (i, stage) in STAGES.into_iter().enumerate() {
         let x = tw * i as f32;
-        let row = Rect::from_min_max(at(x, 45.), at(x + tw, 86.));
-        let resp = ui
-            .interact(row, tab_id.with(stage), Sense::click())
-            .on_hover_cursor(CursorIcon::PointingHand);
-        let title = stage.title(mic);
-        resp.widget_info(|| {
-            WidgetInfo::selected(
-                WidgetType::SelectableLabel,
-                ui.is_enabled(),
-                module == stage,
-                title,
-            )
-        });
-        if resp.clicked() {
-            module = stage;
-            ui.data_mut(|d| d.insert_temp(tab_id, stage));
-        }
-        let hover = crate::theme::motion(
-            ui.ctx(),
-            resp.id.with("hover"),
-            resp.hovered() || resp.has_focus(),
-            0.11,
-        );
-        let selected =
-            crate::theme::motion(ui.ctx(), resp.id.with("selected"), stage == module, 0.14);
-        let ink = crate::theme::blend(
-            crate::theme::blend(pal.muted, pal.fg, hover),
-            pal.accent,
-            selected,
-        );
         p.text(
             at(x + 8., 65.),
             Align2::LEFT_CENTER,
             format!("{:02}", i + 1),
             FontId::monospace(12. * s),
             pal.muted,
-        );
-        p.text(
-            at(x + 34., 65.),
-            Align2::LEFT_CENTER,
-            title,
-            FontId::proportional(14. * s),
-            ink,
         );
         let dot = at(x + tw - 15., 65.);
         if f.bypassed[stage as usize] {
@@ -658,13 +598,6 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
             p.circle_stroke(dot, 3.4 * s, Stroke::new(s, pal.track));
         }
     }
-    let offset = crate::theme::transition(ui.ctx(), tab_id, module as usize as f32, 0.17) * tw;
-    p.rect_stroke(
-        Rect::from_min_max(at(offset + 1., 49.), at(offset + tw - 1., 82.)),
-        6. * s,
-        Stroke::new(s, pal.accent),
-        StrokeKind::Inside,
-    );
     let split = w * 0.55;
     let col = split + 28.;
     let (graph, axis, hint) = match module {
@@ -727,25 +660,18 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         );
     }
     let bypass = &mut f.bypassed[module as usize];
-    if button(
+    crate::theme::switch(
         ui,
-        rect(w - 222., 108., 94.),
-        if *bypass {
-            tr("Bypassed", "В обход")
-        } else {
-            tr("Bypass", "Обход")
-        },
-        *bypass,
+        rect(w - 226., 108., 100.),
+        rack_id.with(("bypass", module)),
+        tr("Bypass", "Обход"),
+        bypass,
         s,
     )
     .on_hover_text(tr(
         "Bypass this stage and keep its controls in the profile.",
         "Обойти этот эффект, сохранив его настройки в профиле.",
-    ))
-    .clicked()
-    {
-        *bypass ^= true;
-    }
+    ));
     if crate::console::reset_action(
         ui,
         rect(w - 116., 108., 116.),
@@ -1135,22 +1061,14 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
             );
         }
         Limiter => {
-            text(col, 214., tr("Peak limiter", "Лимитер"));
-            if button(
+            crate::theme::switch(
                 ui,
-                rect(w - 94., 198., 94.),
-                if f.limiter {
-                    tr("On", "Вкл.")
-                } else {
-                    tr("Off", "Выкл.")
-                },
-                f.limiter,
+                rect(col, 198., 180.),
+                rack_id.with("limiter"),
+                tr("Peak limiter", "Лимитер"),
+                &mut f.limiter,
                 s,
-            )
-            .clicked()
-            {
-                f.limiter ^= true;
-            }
+            );
             field(
                 ui,
                 1.,
