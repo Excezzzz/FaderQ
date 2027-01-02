@@ -372,30 +372,35 @@ impl Editor {
                         {
                             ui.horizontal(|ui| {
                                 ui.weak(t("Notes", "Ноты"));
-                                for i in 0..first.len() {
-                                    let (r, _) = ui.allocate_exact_size(
-                                        vec2(54., 25.) * s,
-                                        egui::Sense::hover(),
-                                    );
-                                    if theme::button(
-                                        ui,
-                                        r,
-                                        &format!("{}–{}", first[i], last[i]),
-                                        i == status_bank,
-                                        s,
-                                    )
-                                    .clicked()
+                                let names: Vec<_> = first
+                                    .iter()
+                                    .zip(last)
+                                    .map(|(a, b)| format!("{a}–{b}"))
+                                    .collect();
+                                let labels: Vec<_> = names.iter().map(String::as_str).collect();
+                                let (r, _) = ui.allocate_exact_size(
+                                    vec2(
+                                        (60. * labels.len() as f32 * s).min(ui.available_width()),
+                                        26. * s,
+                                    ),
+                                    egui::Sense::hover(),
+                                );
+                                let i = theme::segments(
+                                    ui,
+                                    r,
+                                    ui.id().with("note-bank"),
+                                    &labels,
+                                    status_bank,
+                                    s,
+                                );
+                                if i != status_bank {
+                                    self.status_bank = Some(i);
+                                    if let Some(Source::Midi(_, Key::Note(0, n))) =
+                                        &mut self.selected
+                                        && let Some(row) =
+                                            panel.status.iter().find(|row| row[status_bank] == *n)
                                     {
-                                        self.status_bank = Some(i);
-                                        if let Some(Source::Midi(_, Key::Note(0, n))) =
-                                            &mut self.selected
-                                            && let Some(row) = panel
-                                                .status
-                                                .iter()
-                                                .find(|row| row[status_bank] == *n)
-                                        {
-                                            *n = row[i];
-                                        }
+                                        *n = row[i];
                                     }
                                 }
                             });
@@ -444,18 +449,22 @@ impl Editor {
                         if bindings.banks.pads == Layout::Custom {
                             ui.horizontal(|ui| {
                                 ui.weak(t("Bank", "Банк"));
-                                for i in 0..8 {
-                                    let (r, _) = ui.allocate_exact_size(
-                                        vec2(26., 26.) * s,
-                                        egui::Sense::hover(),
-                                    );
-                                    if theme::button(ui, r, &(i + 1).to_string(), self.bank == i, s)
-                                        .clicked()
-                                    {
-                                        self.bank = i;
-                                        if let Some(Source::R8(n)) = &mut self.selected {
-                                            *n = i * 8 + *n % 8;
-                                        }
+                                let (r, _) = ui.allocate_exact_size(
+                                    vec2((256. * s).min(ui.available_width()), 26. * s),
+                                    egui::Sense::hover(),
+                                );
+                                let i = theme::segments(
+                                    ui,
+                                    r,
+                                    ui.id().with("pad-bank"),
+                                    &["1", "2", "3", "4", "5", "6", "7", "8"],
+                                    self.bank,
+                                    s,
+                                );
+                                if self.bank != i {
+                                    self.bank = i;
+                                    if let Some(Source::R8(n)) = &mut self.selected {
+                                        *n = i * 8 + *n % 8;
                                     }
                                 }
                             });

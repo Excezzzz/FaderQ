@@ -501,22 +501,14 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         FontId::proportional(22. * s),
         pal.fg,
     );
-    for (i, title) in [tr("Output", "Выход"), tr("Microphone", "Микрофон")]
-        .iter()
-        .enumerate()
-    {
-        if button(
-            ui,
-            rect(125. + i as f32 * 119., 0., 111.),
-            title,
-            app.session.mic_fx == (i == 1),
-            s,
-        )
-        .clicked()
-        {
-            app.session.mic_fx = i == 1;
-        }
-    }
+    app.session.mic_fx = crate::theme::segments(
+        ui,
+        rect(125., 0., 230.),
+        ui.id().with("fx-source"),
+        &[tr("Output", "Выход"), tr("Microphone", "Микрофон")],
+        usize::from(app.session.mic_fx),
+        s,
+    ) == 1;
     let mic = app.session.mic_fx;
     let active = if mic {
         app.mic_output.is_some()
@@ -635,10 +627,11 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         );
         let selected =
             crate::theme::motion(ui.ctx(), resp.id.with("selected"), stage == module, 0.14);
-        if hover > 0. {
-            p.rect_filled(row, 2., pal.hover.gamma_multiply(hover));
-        }
-        let ink = crate::theme::blend(pal.muted, pal.fg, selected.max(hover));
+        let ink = crate::theme::blend(
+            crate::theme::blend(pal.muted, pal.fg, hover),
+            pal.accent,
+            selected,
+        );
         p.text(
             at(x + 8., 65.),
             Align2::LEFT_CENTER,
@@ -666,10 +659,11 @@ pub fn show(ui: &mut Ui, app: &mut App, s: f32) {
         }
     }
     let offset = crate::theme::transition(ui.ctx(), tab_id, module as usize as f32, 0.17) * tw;
-    p.hline(
-        at(offset, 0.).x..=at(offset + tw, 0.).x,
-        at(0., 86.).y,
-        Stroke::new(2. * s, pal.accent),
+    p.rect_stroke(
+        Rect::from_min_max(at(offset + 1., 49.), at(offset + tw - 1., 82.)),
+        6. * s,
+        Stroke::new(s, pal.accent),
+        StrokeKind::Inside,
     );
     let split = w * 0.55;
     let col = split + 28.;

@@ -224,7 +224,7 @@ pub fn mute_button(ui: &mut Ui, area: Rect, id: Id, muted: bool, s: f32) -> Resp
     } else if focus {
         pal.hover
     } else {
-        pal.surface
+        C::TRANSPARENT
     };
     let edge = if hit.has_focus() {
         pal.accent
@@ -364,24 +364,19 @@ pub fn button(ui: &mut Ui, r: Rect, title: &str, active: bool, s: f32) -> Respon
         resp.is_pointer_button_down_on(),
         0.075,
     );
-    let fill = crate::theme::blend(pal.surface, pal.hover, hover);
     let r = r.shrink2(r.size() * (0.02 * press));
-    ui.painter().rect_filled(r, 5. * s, fill);
-    if resp.has_focus() || lit > 0. {
-        ui.painter().rect_stroke(
-            r,
-            5. * s,
-            Stroke::new(
-                1_f32,
-                if resp.has_focus() {
-                    pal.accent
-                } else {
-                    pal.accent.gamma_multiply(lit)
-                },
-            ),
-            StrokeKind::Inside,
-        );
-    }
+    let edge = if resp.has_focus() {
+        pal.accent
+    } else {
+        blend(blend(pal.line, pal.muted, hover), pal.accent, lit)
+    };
+    ui.painter().rect(
+        r,
+        5. * s,
+        pal.hover.gamma_multiply(hover),
+        Stroke::new(1_f32, edge),
+        StrokeKind::Inside,
+    );
     ui.painter().text(
         r.center(),
         Align2::CENTER_CENTER,
@@ -591,7 +586,6 @@ pub fn blend(a: C, b: C, t: f32) -> C {
     C::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
 }
 
-#[cfg(target_os = "linux")]
 pub fn segments(ui: &mut Ui, r: Rect, id: Id, labels: &[&str], selected: usize, s: f32) -> usize {
     let pal = palette(ui.ctx());
     let width = r.width() / labels.len() as f32;
@@ -618,7 +612,7 @@ pub fn segments(ui: &mut Ui, r: Rect, id: Id, labels: &[&str], selected: usize, 
         }
         let color = if i == selected {
             pal.accent
-        } else if hit.hovered() {
+        } else if hit.hovered() || hit.has_focus() {
             pal.fg
         } else {
             pal.muted

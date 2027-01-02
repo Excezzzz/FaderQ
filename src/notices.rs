@@ -554,9 +554,15 @@ impl Center {
     pub fn settings(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.label(t("Language", "Язык"));
-            let mut russian = crate::i18n::ru();
-            ui.selectable_value(&mut russian, false, "English");
-            ui.selectable_value(&mut russian, true, "Русский");
+            let (r, _) = ui.allocate_exact_size(vec2(222., 29.), Sense::hover());
+            let russian = theme::segments(
+                ui,
+                r,
+                ui.id().with("language"),
+                &["English", "Русский"],
+                usize::from(crate::i18n::ru()),
+                1.,
+            ) == 1;
             if russian != crate::i18n::ru() {
                 crate::i18n::set_ru(russian);
             }

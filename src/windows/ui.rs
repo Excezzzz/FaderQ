@@ -233,12 +233,17 @@ impl App {
         ui.label(RichText::new(t("Appearance", "Оформление")).strong());
         ui.horizontal(|ui| {
             ui.label(t("Theme", "Тема"));
-            changed |= ui
-                .selectable_value(&mut prefs.light, false, t("Dark", "Тёмная"))
-                .changed();
-            changed |= ui
-                .selectable_value(&mut prefs.light, true, t("Light", "Светлая"))
-                .changed();
+            let (r, _) = ui.allocate_exact_size(vec2(222., 29.), Sense::hover());
+            let light = theme::segments(
+                ui,
+                r,
+                ui.id().with("theme"),
+                &[t("Dark", "Тёмная"), t("Light", "Светлая")],
+                usize::from(prefs.light),
+                1.,
+            ) == 1;
+            changed |= light != prefs.light;
+            prefs.light = light;
         });
         let before = prefs.accent;
         crate::color_picker::show(ui, &mut prefs.accent, 1.);
